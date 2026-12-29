@@ -1,5 +1,4 @@
-// Package forge finds the pull requests that brought in a commit. It is the
-// only package that uses the network.
+// Package forge finds the pull requests that brought in a commit.
 package forge
 
 import (

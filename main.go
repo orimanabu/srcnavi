@@ -16,6 +16,7 @@ import (
 	"github.com/orimanabu/srcnavi/internal/forge"
 	"github.com/orimanabu/srcnavi/internal/git"
 	"github.com/orimanabu/srcnavi/internal/gtags"
+	"github.com/orimanabu/srcnavi/internal/lore"
 	"github.com/orimanabu/srcnavi/internal/server"
 )
 
@@ -25,7 +26,8 @@ const maxCommands = 4
 func main() {
 	port := flag.Int("port", 8080, "port to listen on at 127.0.0.1; 0 picks a free one")
 	global := flag.String("global", "global", "path of the GNU Global command")
-	online := flag.Bool("online", false, "allow looking up pull requests on GitHub when asked to")
+	online := flag.Bool("online", false, "allow looking up commits on GitHub and lore.kernel.org when asked to")
+	always := flag.Bool("lore", false, "with -online, look for mails in every repository, not only in the Linux kernel")
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "usage: srcnavi [flags] [directory]\n")
 		flag.PrintDefaults()
@@ -40,13 +42,13 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if err := run(dir, *global, *port, *online); err != nil {
+	if err := run(dir, *global, *port, *online, *always); err != nil {
 		fmt.Fprintln(os.Stderr, "srcnavi:", err)
 		os.Exit(1)
 	}
 }
 
-func run(dir, global string, port int, online bool) error {
+func run(dir, global string, port int, online, alwaysLore bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	runner := command.NewRunner(maxCommands)
@@ -54,11 +56,13 @@ func run(dir, global string, port int, online bool) error {
 	if err != nil {
 		return err
 	}
-	var hub *forge.GitHub
+	var network *server.Online
 	if online {
-		hub = forge.NewGitHub(forge.TokenSource(runner))
+		network = &server.Online{
+			GitHub: forge.NewGitHub(forge.TokenSource(runner)), Lore: lore.New(), AlwaysLore: alwaysLore,
+		}
 	}
-	srv, err := server.New(tags, git.New(runner, tags.Root()), hub)
+	srv, err := server.New(tags, git.New(runner, tags.Root()), network)
 	if err != nil {
 		return err
 	}

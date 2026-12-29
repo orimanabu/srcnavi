@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orimanabu/srcnavi/internal/command"
 )
@@ -193,6 +194,36 @@ func TestRemotes(t *testing.T) {
 	got, err = r.client().Remotes(context.Background(), "a.c")
 	if want := "https://example.com/upstream https://example.com/origin https://example.com/alice"; err != nil || strings.Join(got, " ") != want {
 		t.Errorf("%v, %v", got, err)
+	}
+}
+
+func TestDetailsAndPatchID(t *testing.T) {
+	ctx := context.Background()
+	r := newRepo(t)
+	r.write("a.c", "a\n")
+	first := r.commit("first")
+	r.write("a.c", "b\n")
+	id := r.commit("subject\n\nLink: x")
+	c := r.client()
+	d, err := c.Details(ctx, "a.c", id)
+	if err != nil || d.Author != "Ann" || d.Email != "a@example.com" || d.Message != "subject\n\nLink: x" ||
+		d.Authored.Unix() != time.Date(2020, 1, 3, 4, 30, 0, 0, time.UTC).Unix() {
+		t.Errorf("%+v, %v", d, err)
+	}
+	one, err := c.PatchID(ctx, "a.c", id)
+	if err != nil || !idRE.MatchString(one) {
+		t.Fatalf("patch ID %q, %v", one, err)
+	}
+	// The same change on top of another commit has the same ID.
+	r.git("checkout", "-q", first)
+	r.write("other.c", "x\n")
+	r.commit("other")
+	r.git("cherry-pick", id)
+	if two, err := c.PatchID(ctx, "a.c", r.git("rev-parse", "HEAD")); err != nil || two != one {
+		t.Errorf("patch IDs %q and %q, %v", one, two, err)
+	}
+	if !c.HasCommit(ctx, "a.c", id) || c.HasCommit(ctx, "a.c", strings.Repeat("1", 40)) {
+		t.Error("HasCommit is wrong")
 	}
 }
 

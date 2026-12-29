@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -25,6 +26,8 @@ const (
 	maxText = 300
 	// maxMessage bounds the lines of a commit message.
 	maxMessage = 2000
+	// maxPatch bounds the size of a patch that gets an ID.
+	maxPatch = 4 << 20
 )
 
 var (
@@ -126,9 +129,13 @@ func checkRange(from, to int) error {
 }
 
 func (c *Client) run(ctx context.Context, dir string, fn func([]byte) bool, args ...string) error {
+	return c.runInput(ctx, dir, nil, fn, args...)
+}
+
+func (c *Client) runInput(ctx context.Context, dir string, in io.Reader, fn func([]byte) bool, args ...string) error {
 	// The first options stop programs that a repository could configure.
 	base := []string{"--no-pager", "-c", "core.fsmonitor=false"}
-	err := c.runner.Lines(ctx, command.Cmd{Dir: dir, Env: c.env, Name: "git", Args: append(base, args...)}, fn)
+	err := c.runner.Lines(ctx, command.Cmd{Dir: dir, Env: c.env, Name: "git", Args: append(base, args...), Stdin: in}, fn)
 	var exit *command.ExitError
 	if errors.As(err, &exit) {
 		msg, _, _ := strings.Cut(exit.Stderr, "\n")
@@ -207,19 +214,11 @@ func (c *Client) Before(ctx context.Context, file string, o Origin) (*Blame, err
 
 // Message returns the full message of a commit.
 func (c *Client) Message(ctx context.Context, file, id string) (string, error) {
-	if !idRE.MatchString(id) {
-		return "", ErrBadCommit
-	}
-	dir, _, err := c.locate(file)
+	d, err := c.Details(ctx, file, id)
 	if err != nil {
 		return "", err
 	}
-	var lines []string
-	err = c.run(ctx, dir, func(l []byte) bool {
-		lines = append(lines, strings.ToValidUTF8(string(l), "\uFFFD"))
-		return len(lines) < maxMessage
-	}, "show", "-s", "--no-show-signature", "--no-color", "--format=%B", id)
-	return strings.TrimSpace(strings.Join(lines, "\n")), err
+	return d.Message, nil
 }
 
 // Remotes returns the URLs of the remotes of the repository that holds file.
@@ -246,6 +245,84 @@ func (c *Client) Remotes(ctx context.Context, file string) ([]string, error) {
 		return true
 	}, "remote", "-v")
 	return slices.Concat(first, second, rest), err
+}
+
+// Details holds the facts about a commit that help to find it elsewhere.
+type Details struct {
+	Author    string
+	Email     string
+	Authored  time.Time
+	Committed time.Time
+	Message   string
+}
+
+// Details reads one commit.
+func (c *Client) Details(ctx context.Context, file, id string) (*Details, error) {
+	dir, err := c.commitDir(file, id)
+	if err != nil {
+		return nil, err
+	}
+	lines, err := c.output(ctx, dir, "show", "-s", "--no-show-signature", "--no-color", "--format=%an%n%ae%n%at%n%ct%n%B", id)
+	if err != nil {
+		return nil, err
+	}
+	if len(lines) < 4 {
+		return nil, &Error{"unexpected output for commit " + id}
+	}
+	authored, _ := strconv.ParseInt(lines[2], 10, 64)
+	committed, _ := strconv.ParseInt(lines[3], 10, 64)
+	return &Details{
+		Author: lines[0], Email: lines[1], Authored: time.Unix(authored, 0), Committed: time.Unix(committed, 0),
+		Message: strings.TrimSpace(strings.Join(lines[4:], "\n")),
+	}, nil
+}
+
+// PatchID returns an ID of the content of a commit, as git patch-id does. It is
+// empty for merges and for very large commits.
+func (c *Client) PatchID(ctx context.Context, file, id string) (string, error) {
+	dir, err := c.commitDir(file, id)
+	if err != nil {
+		return "", err
+	}
+	var patch bytes.Buffer
+	err = c.run(ctx, dir, func(l []byte) bool {
+		patch.Write(l)
+		patch.WriteByte('\n')
+		return patch.Len() <= maxPatch
+	}, "diff-tree", "-p", "-M", "--root", "--no-ext-diff", "--no-textconv", id)
+	if err != nil || patch.Len() > maxPatch {
+		return "", err
+	}
+	var out string
+	err = c.runInput(ctx, dir, &patch, func(l []byte) bool {
+		out, _, _ = strings.Cut(string(l), " ")
+		return true
+	}, "patch-id", "--stable")
+	return out, err
+}
+
+// HasCommit reports whether the repository that holds file has a commit.
+func (c *Client) HasCommit(ctx context.Context, file, id string) bool {
+	dir, err := c.commitDir(file, id)
+	return err == nil && c.run(ctx, dir, func([]byte) bool { return true }, "cat-file", "-e", id+"^{commit}") == nil
+}
+
+func (c *Client) commitDir(file, id string) (string, error) {
+	if !idRE.MatchString(id) {
+		return "", ErrBadCommit
+	}
+	dir, _, err := c.locate(file)
+	return dir, err
+}
+
+// output collects at most maxMessage lines.
+func (c *Client) output(ctx context.Context, dir string, args ...string) ([]string, error) {
+	var lines []string
+	err := c.run(ctx, dir, func(l []byte) bool {
+		lines = append(lines, strings.ToValidUTF8(string(l), "\uFFFD"))
+		return len(lines) < maxMessage
+	}, args...)
+	return lines, err
 }
 
 func isZero(id string) bool { return strings.Trim(id, "0") == "" }

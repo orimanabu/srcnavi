@@ -16,7 +16,7 @@ The design, measurements and roadmap are in `source-navigator-plan.md` (Japanese
 making design decisions, and update it when a decision changes.
 
 Status: steps 1-5 of the implementation steps in the plan are done. Of the future extension,
-git blame and GitHub pull requests are done; GitLab and mailing list lookup are not started.
+git blame, GitHub pull requests and mails on lore.kernel.org are done; GitLab is not started.
 
 ## Layout
 
@@ -24,7 +24,8 @@ git blame and GitHub pull requests are done; GitLab and mailing list lookup are 
 - `internal/command`: runs external programs, streams their output, limits and cancels them.
 - `internal/gtags`: queries `global`, parses its output, orders and pages results.
 - `internal/git`: runs `git blame`, and follows lines past a commit. Local repositories only.
-- `internal/forge`: finds pull requests on GitHub. The only package that uses the network.
+- `internal/forge`: finds pull requests on GitHub. Uses the network.
+- `internal/lore`: finds the mails of kernel commits on lore.kernel.org. Uses the network.
 - `internal/source`: safe file access and HTML rendering.
 - `internal/server`: HTTP API, cache, and the web interface in `web/`.
 

@@ -434,7 +434,7 @@ function blameGroup(file, result, { commit, line, text, origin }, again) {
       toggle.setAttribute('aria-expanded', String(!body.hidden));
     };
     head.append(toggle);
-    if (result.lookup) head.append(pullButton(file, commit, head));
+    if (LOOKUPS[result.lookup]) head.append(lookupButton(result.lookup, file, commit, head));
   }
   if (origin.parent) {
     head.append(el('button', {
@@ -458,29 +458,48 @@ function blameGroup(file, result, { commit, line, text, origin }, again) {
   return item;
 }
 
-// pullButton asks GitHub, through the server, for the pull requests of a commit.
-function pullButton(file, commit, head) {
-  const button = el('button', { textContent: 'Find PR', title: 'Send this commit ID to GitHub to find its pull request' });
+// LOOKUPS says how to find where a commit was discussed.
+const LOOKUPS = {
+  pulls: {
+    label: 'Find PR',
+    title: 'Send this commit ID to GitHub to find its pull request',
+    rows: ({ pulls }) => pulls.map((p) => ({
+      url: p.url, name: `${p.repo}#${p.number}`, text: p.title, note: `${p.state} ${p.date}` + (p.author ? ` by ${p.author}` : ''),
+    })),
+    none: ({ repos }) => `GitHub knows no pull request with this commit in ${repos.join(', ')}.`,
+  },
+  mails: {
+    label: 'Find mail',
+    title: 'Search lore.kernel.org for the date, subject and content of this commit',
+    rows: ({ mails }) => mails.map((m) => ({
+      url: m.url, name: m.sure ? 'Mail' : 'Candidate', text: m.subject, note: `${m.date} ${m.from} (${m.why})`,
+    })),
+    none: () => 'No mail found on lore.kernel.org.',
+  },
+};
+
+// lookupButton asks another site, through the server, about a commit.
+function lookupButton(kind, file, commit, head) {
+  const { label, title, rows, none } = LOOKUPS[kind];
+  const button = el('button', { textContent: label, title });
   button.onclick = async () => {
     button.disabled = true;
-    button.textContent = 'Asking GitHub…';
+    button.textContent = 'Searching…';
     try {
-      const { pulls, repos } = await get('/api/pulls', { file, id: commit.id }, undefined, 'POST');
-      const box = el('div', { className: 'pulls' });
-      for (const p of pulls) {
-        if (!p.url.startsWith('https://github.com/')) continue;
-        box.append(el('a', { href: p.url, target: '_blank', rel: 'noopener noreferrer' },
-          el('strong', { textContent: `${p.repo}#${p.number}` }),
-          ` ${p.title} `,
-          el('span', { textContent: `${p.state} ${p.date}` + (p.author ? ` by ${p.author}` : '') })));
+      const found = await get('/api/' + kind, { file, id: commit.id }, undefined, 'POST');
+      const box = el('div', { className: 'found' });
+      for (const { url, name, text, note } of rows(found)) {
+        if (!/^https:\/\/(github\.com|lore\.kernel\.org)\//.test(url)) continue;
+        box.append(el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' },
+          el('strong', { textContent: name }), ` ${text} `, el('span', { textContent: note })));
       }
-      if (!pulls.length) box.append(el('p', { textContent: `GitHub knows no pull request with this commit in ${repos.join(', ')}.` }));
+      if (!box.children.length) box.append(el('p', { textContent: none(found) }));
       head.after(box);
       button.remove();
     } catch (err) {
       report(err);
       button.disabled = false;
-      button.textContent = 'Find PR';
+      button.textContent = label;
     }
   };
   return button;

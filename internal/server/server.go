@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/orimanabu/srcnavi/internal/forge"
 	"github.com/orimanabu/srcnavi/internal/git"
 	"github.com/orimanabu/srcnavi/internal/gtags"
+	"github.com/orimanabu/srcnavi/internal/lore"
 	"github.com/orimanabu/srcnavi/internal/source"
 )
 
@@ -37,20 +39,28 @@ var web embed.FS
 type Server struct {
 	tags  *gtags.Client
 	git   *git.Client
-	hub   *forge.GitHub // Nil unless the user allowed network access.
+	net   *Online // Nil unless the user allowed network access.
 	tree  *source.Tree
 	cache *cache
 	large int64
 }
 
-// New returns a server for the tree that tags covers. With a nil hub it never
-// uses the network.
-func New(tags *gtags.Client, history *git.Client, hub *forge.GitHub) (*Server, error) {
+// Online has the clients that use the network.
+type Online struct {
+	GitHub *forge.GitHub
+	Lore   *lore.Client
+	// AlwaysLore looks for mails in every repository, not only in the kernel.
+	AlwaysLore bool
+}
+
+// New returns a server for the tree that tags covers. When online is nil it
+// never uses the network.
+func New(tags *gtags.Client, history *git.Client, online *Online) (*Server, error) {
 	tree, err := source.OpenTree(tags.Root())
 	if err != nil {
 		return nil, err
 	}
-	return &Server{tags: tags, git: history, hub: hub, tree: tree, cache: newCache(cacheBytes), large: largeFileSize}, nil
+	return &Server{tags: tags, git: history, net: online, tree: tree, cache: newCache(cacheBytes), large: largeFileSize}, nil
 }
 
 // Handler returns the HTTP handler.
@@ -78,10 +88,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/blame", api(s.blame))
 	mux.HandleFunc("GET /api/blame/before", api(s.blameBefore))
 	mux.HandleFunc("GET /api/commit", api(s.commit))
-	if s.hub != nil {
-		// This sends data to GitHub, so it is a POST: other web sites must not
-		// be able to trigger it.
-		mux.Handle("POST /api/pulls", http.NewCrossOriginProtection().Handler(api(s.pulls)))
+	if s.net != nil {
+		// These send data to other sites, so they are POST requests: other
+		// pages in the browser must not be able to trigger them.
+		same := http.NewCrossOriginProtection()
+		mux.Handle("POST /api/pulls", same.Handler(api(s.pulls)))
+		mux.Handle("POST /api/mails", same.Handler(api(s.mails)))
 	}
 	return protect(mux)
 }
@@ -145,8 +157,9 @@ var errBadRequest = errors.New("bad request")
 func statusOf(err error) int {
 	var gitErr *git.Error
 	var hubErr *forge.Error
+	var loreErr *lore.Error
 	switch {
-	case errors.As(err, &hubErr):
+	case errors.As(err, &hubErr), errors.As(err, &loreErr):
 		return http.StatusBadGateway
 	case errors.As(err, &gitErr):
 		return http.StatusUnprocessableEntity
@@ -329,21 +342,30 @@ type blameView struct {
 	*git.Blame
 	// Web is the GitHub page of the repository, if it has one.
 	Web string `json:"web,omitempty"`
-	// Lookup tells whether pull requests can be looked up.
-	Lookup bool `json:"lookup,omitempty"`
+	// Lookup is what can be looked up for a commit: "pulls", "mails" or, when
+	// srcnavi is offline, nothing.
+	Lookup string `json:"lookup,omitempty"`
 }
 
 func (s *Server) withForge(r *http.Request, file string, b *git.Blame, err error) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	repos, err := s.hubRepos(r, file)
+	remotes, err := s.git.Remotes(r.Context(), file)
 	if err != nil {
 		return nil, err
 	}
 	view := blameView{Blame: b}
+	repos := hubRepos(remotes)
 	if len(repos) > 0 {
-		view.Web, view.Lookup = repos[0].URL(), s.hub != nil
+		view.Web = repos[0].URL()
+	}
+	switch {
+	case s.net == nil:
+	case s.net.AlwaysLore || s.isKernel(r.Context(), file, remotes):
+		view.Lookup = "mails"
+	case len(repos) > 0:
+		view.Lookup = "pulls"
 	}
 	return view, nil
 }
@@ -351,19 +373,28 @@ func (s *Server) withForge(r *http.Request, file string, b *git.Blame, err error
 // maxRepos limits how many repositories one lookup asks about.
 const maxRepos = 3
 
-// hubRepos returns the GitHub repositories among the remotes of a file.
-func (s *Server) hubRepos(r *http.Request, file string) ([]forge.Repo, error) {
-	remotes, err := s.git.Remotes(r.Context(), file)
-	if err != nil {
-		return nil, err
-	}
+// kernelRoot is the first commit of the Linux kernel in git. Every full clone
+// of a kernel tree has it.
+const kernelRoot = "1da177e4c3f41524e886b7f1b8a0c1fc7321cac2"
+
+// kernelRemote recognizes shallow clones, which lack the first commit.
+var kernelRemote = regexp.MustCompile(`(?:\bgit\.kernel\.org[:/].*/linux[^/]*|\bgithub\.com[:/]torvalds/linux(?:\.git)?)/?$`)
+
+// isKernel reports whether a file belongs to the Linux kernel, where patches
+// are sent by mail and not as pull requests.
+func (s *Server) isKernel(ctx context.Context, file string, remotes []string) bool {
+	return slices.ContainsFunc(remotes, kernelRemote.MatchString) || s.git.HasCommit(ctx, file, kernelRoot)
+}
+
+// hubRepos returns the GitHub repositories among remotes.
+func hubRepos(remotes []string) []forge.Repo {
 	var repos []forge.Repo
 	for _, remote := range remotes {
 		if repo, ok := forge.ParseRemote(remote); ok && !slices.Contains(repos, repo) && len(repos) < maxRepos {
 			repos = append(repos, repo)
 		}
 	}
-	return repos, nil
+	return repos
 }
 
 type pullKey struct {
@@ -383,10 +414,11 @@ func (s *Server) pulls(r *http.Request) (any, error) {
 	if err := s.checkFile(name); err != nil {
 		return nil, err
 	}
-	repos, err := s.hubRepos(r, name)
+	remotes, err := s.git.Remotes(r.Context(), name)
 	if err != nil {
 		return nil, err
 	}
+	repos := hubRepos(remotes)
 	view := pullsView{Pulls: []forge.Pull{}, Repos: []string{}}
 	var failed error
 	for _, repo := range repos {
@@ -396,7 +428,7 @@ func (s *Server) pulls(r *http.Request) (any, error) {
 			view.Pulls = v.([]forge.Pull)
 			return view, nil
 		}
-		found, err := s.hub.Pulls(r.Context(), repo, id)
+		found, err := s.net.GitHub.Pulls(r.Context(), repo, id)
 		if err != nil {
 			failed = errors.Join(failed, err)
 			continue
@@ -411,6 +443,35 @@ func (s *Server) pulls(r *http.Request) (any, error) {
 		}
 	}
 	return view, failed
+}
+
+type mailKey struct{ id string }
+
+// mails finds the mails that carried a commit.
+func (s *Server) mails(r *http.Request) (any, error) {
+	name, id := r.FormValue("file"), r.FormValue("id")
+	if err := s.checkFile(name); err != nil {
+		return nil, err
+	}
+	if v, ok := s.cache.get(mailKey{id}); ok {
+		return v, nil
+	}
+	d, err := s.git.Details(r.Context(), name, id)
+	if err != nil {
+		return nil, err
+	}
+	found, err := s.net.Lore.Find(r.Context(), lore.Commit{
+		Author: d.Author, Email: d.Email, Authored: d.Authored, Committed: d.Committed, Message: d.Message,
+		PatchID: func(ctx context.Context) (string, error) { return s.git.PatchID(ctx, name, id) },
+	})
+	if err != nil {
+		return nil, err
+	}
+	view := map[string][]lore.Mail{"mails": found}
+	if len(found) > 0 {
+		s.cache.add(mailKey{id}, view, 1024*len(found))
+	}
+	return view, nil
 }
 
 func (s *Server) blame(r *http.Request) (any, error) {

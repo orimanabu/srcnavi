@@ -36,6 +36,8 @@ type Cmd struct {
 	Env  []string
 	Name string
 	Args []string
+	// Stdin is optional.
+	Stdin io.Reader
 }
 
 // ExitError reports a program that finished with a non-zero status.
@@ -65,6 +67,7 @@ func (r *Runner) Lines(ctx context.Context, c Cmd, fn func(line []byte) bool) er
 	cmd := exec.CommandContext(runCtx, c.Name, c.Args...)
 	cmd.Dir = c.Dir
 	cmd.Env = c.Env
+	cmd.Stdin = c.Stdin
 	cmd.WaitDelay = time.Second
 	stderr := &limitedBuffer{max: maxStderr}
 	cmd.Stderr = stderr

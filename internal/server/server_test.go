@@ -18,6 +18,7 @@ import (
 	"github.com/orimanabu/srcnavi/internal/forge"
 	"github.com/orimanabu/srcnavi/internal/git"
 	"github.com/orimanabu/srcnavi/internal/gtags"
+	"github.com/orimanabu/srcnavi/internal/lore"
 )
 
 func newServer(t *testing.T) *Server {
@@ -230,20 +231,37 @@ func TestBlameAPI(t *testing.T) {
 	var v blameView
 	params := url.Values{"path": {"calls.c"}, "from": {"1"}, "to": {"1"}}
 	get(t, s, "/api/blame", params, 200, &v)
-	if v.Web != "" || v.Lookup {
-		t.Errorf("without a remote: %q %v", v.Web, v.Lookup)
+	if v.Web != "" || v.Lookup != "" {
+		t.Errorf("without a remote: %q %q", v.Web, v.Lookup)
 	}
 	cmd := exec.Command("git", "remote", "add", "origin", "git@github.com:o/r.git")
 	cmd.Dir = s.tags.Root()
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	for _, hub := range []*forge.GitHub{nil, forge.NewGitHub(nil)} {
-		s.hub = hub
+	for _, c := range []struct {
+		net    *Online
+		remote string
+		want   string
+	}{
+		{nil, "git@github.com:o/r.git", "https://github.com/o/r "},
+		{&Online{}, "git@github.com:o/r.git", "https://github.com/o/r pulls"},
+		{&Online{AlwaysLore: true}, "git@github.com:o/r.git", "https://github.com/o/r mails"},
+		{&Online{}, "https://github.com/torvalds/linux", "https://github.com/torvalds/linux mails"},
+		{&Online{}, "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git", " mails"},
+		{&Online{}, "https://git.kernel.org/pub/scm/git/git.git", " "},
+		{&Online{}, "https://example.com/r", " "},
+	} {
+		cmd := exec.Command("git", "remote", "set-url", "origin", c.remote)
+		cmd.Dir = s.tags.Root()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		s.net = c.net
 		v = blameView{}
 		get(t, s, "/api/blame", params, 200, &v)
-		if v.Web != "https://github.com/o/r" || v.Lookup != (hub != nil) {
-			t.Errorf("with a GitHub remote: %q %v", v.Web, v.Lookup)
+		if got := v.Web + " " + v.Lookup; got != c.want {
+			t.Errorf("%s: got %q, want %q", c.remote, got, c.want)
 		}
 	}
 	o := b.Groups[0].Origin
@@ -261,18 +279,20 @@ func TestBlameAPI(t *testing.T) {
 	}
 }
 
-func TestPullsNeedPermission(t *testing.T) {
+func TestLookupsNeedPermission(t *testing.T) {
 	s := newServer(t)
-	post := func(site string) int {
-		r := httptest.NewRequest("POST", "/api/pulls?file=calls.c&id=HEAD", nil)
+	post := func(api, site string) int {
+		r := httptest.NewRequest("POST", "/api/"+api+"?file=calls.c&id=HEAD", nil)
 		r.Host = "localhost"
 		r.Header.Set("Sec-Fetch-Site", site)
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, r)
 		return w.Code
 	}
-	if code := post("same-origin"); code != 404 && code != 405 {
-		t.Errorf("offline: status %d", code)
+	for _, api := range []string{"pulls", "mails"} {
+		if code := post(api, "same-origin"); code != 404 && code != 405 {
+			t.Errorf("%s offline: status %d", api, code)
+		}
 	}
 	cmd := exec.Command("git", "init", "-q")
 	cmd.Dir = s.tags.Root()
@@ -284,16 +304,18 @@ func TestPullsNeedPermission(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	s.hub = forge.NewGitHub(func(context.Context) string { return "" })
-	if code := post("cross-site"); code != 403 {
-		t.Errorf("from another site: status %d", code)
-	}
-	// The bad commit ID is refused before anything is sent.
-	if code := post("same-origin"); code != 400 {
-		t.Errorf("bad commit: status %d", code)
-	}
-	if w := request(s, "localhost", "/api/pulls?file=calls.c&id=HEAD"); w.Code == 200 {
-		t.Error("GET was accepted")
+	s.net = &Online{GitHub: forge.NewGitHub(func(context.Context) string { return "" }), Lore: lore.New()}
+	for _, api := range []string{"pulls", "mails"} {
+		if code := post(api, "cross-site"); code != 403 {
+			t.Errorf("%s from another site: status %d", api, code)
+		}
+		// The bad commit ID is refused before anything is sent.
+		if code := post(api, "same-origin"); code != 400 {
+			t.Errorf("%s with a bad commit: status %d", api, code)
+		}
+		if w := request(s, "localhost", "/api/"+api+"?file=calls.c&id=HEAD"); w.Code == 200 {
+			t.Errorf("GET %s was accepted", api)
+		}
 	}
 }
 

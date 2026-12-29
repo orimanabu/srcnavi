@@ -19,6 +19,11 @@ the repository name and the commit ID, only when you press it. It uses the token
 `GITHUB_TOKEN`, or the login of the `gh` command. Without any of these, only public repositories work
 and GitHub allows few requests. Without `-online`, srcnavi never uses the network.
 
+In a Linux kernel tree the button is "Find mail" instead. It opens the mail that the commit names in a
+`Link:` line, or else searches lore.kernel.org for the author date, the subject and the patch ID of the
+commit. Results that do not match exactly are shown as candidates. `-lore` offers this in every
+repository, for other projects with archives there.
+
 Flags: `-port` changes the port (0 picks a free one), and `-global` sets the path of `global`.
 
 - Click a symbol to go to its definition. If there are several, choose from the list.

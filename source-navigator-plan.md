@@ -32,16 +32,16 @@
 4. クリック動作と、段階表示の参照パネル。ここまでで MVP。
 5. 追加機能: シンボル補完(`global -c`)、ファイル名検索、ダークモード、タグが古いときの警告。
 
-## 将来の拡張: 行から commit と PR/MR を特定(blame と GitHub は実装済み、GitLab と lore は未着手)
+## 将来の拡張: 行から commit と PR/MR を特定(blame、GitHub、lore は実装済み、GitLab は未着手)
 - 行を選択 → `git blame --porcelain -L` → commit 情報をパネルに表示。実測は 1 行で crun 約 0.2 秒、カーネル 0.6〜0.8 秒。
 - PR/MR は remote URL からホストを判定し、GitHub は `commits/{sha}/pulls`、GitLab は `commits/{sha}/merge_requests` の API で引く。
 - 整形だけの commit に当たることがある(crun の `container.c:3549` は clang-format の PR #471)。「この commit より前を blame」で遡れるようにする。
 - カーネルは特別扱いし、PR の代わりに lore.kernel.org の投稿メールを特定する。ルート commit か remote URL で判定し、設定でも指定できるようにする。
   - `Link:` 行が msgid.link / lore / lkml を指すなら、その Message-ID で直行(直近 5000 commit の 64%)。
-  - なければ lore を件名と `patchid:` で検索(Atom 形式)。stable 等の転載を除き、作者一致・件名一致で順位付けする。
-  - 検索結果は確定扱いにせず「候補」として出す。10 件の試行で、作者まで一致したのは 6 件、何も見つからないのが 1 件。
-  - lore への照会は 1 回 約 1〜3 秒。同時実行を絞り、結果はディスクにキャッシュする。
-- 外部への通信はこの機能だけ。既定は無効とし、`-online` を付けたうえでボタンを押したときだけ送る(GitHub/GitLab には commit の SHA、lore には Message-ID か件名と patch-id)。
+  - なければ作者日時で検索する(`dt:`)。`git am` はメールの Date を作者日時にするため、ほぼ 1 回で見つかる。外れたら件名と `patchid:` で検索し、stable 等の転載を除いて順位付けする。
+  - 日時に加えて件名か内容も一致したものは確定、それ以外は「候補」として出す。`Link:` を隠した 44 件の試行で、43 件が正解の 1 位、確定の誤りは 0 件。
+  - lore への照会は 1 回 約 1〜3 秒。同時実行を 2 に絞り、結果はメモリにだけキャッシュする。
+- 外部への通信はこの機能だけ。既定は無効とし、`-online` を付けたうえでボタンを押したときだけ送る(GitHub/GitLab には commit の SHA、lore には Message-ID、または作者日時、件名、patch-id)。
 - 今の設計で備えること: 行選択を `#L10-L20` で表す、下部パネルをタブ式にする、外部コマンドの実行と中断を `global` 専用にしない。
 
 ## 安全性
