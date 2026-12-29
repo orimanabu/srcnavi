@@ -18,39 +18,51 @@ const id = "aa51570d321202e20d39df73cacd63cc66c90c73"
 
 func TestParseRemote(t *testing.T) {
 	for remote, want := range map[string]string{
-		"https://github.com/containers/crun":      "containers/crun",
-		"https://github.com/containers/crun.git":  "containers/crun",
-		"https://user:secret@github.com/a/b.git/": "a/b",
-		"git@github.com:containers/crun.git":      "containers/crun",
-		"github.com:a/b":                          "a/b",
-		"ssh://git@github.com/a/b.c.git":          "a/b.c",
-		"ssh://git@ssh.github.com:443/a/b.git":    "a/b",
-		"git://GitHub.com/a/b":                    "a/b",
-		"https://gitlab.com/a/b":                  "",
-		"https://github.com.evil.example/a/b":     "",
-		"https://evil.example/github.com/a/b":     "",
-		"git@evil.example:github.com/a/b":         "",
-		"https://github.com/a":                    "",
-		"https://github.com/a/b/c":                "",
-		"https://github.com/a/..":                 "",
-		"https://github.com/a/b?x":                "a/b",
-		"/srv/git/a/b.git":                        "",
-		"../b":                                    "",
-		"":                                        "",
+		"https://github.com/containers/crun":           "https://github.com/containers/crun/commit/",
+		"https://github.com/containers/crun.git":       "https://github.com/containers/crun/commit/",
+		"https://user:secret@github.com/a/b.git/":      "https://github.com/a/b/commit/",
+		"git@github.com:containers/crun.git":           "https://github.com/containers/crun/commit/",
+		"github.com:a/b":                               "https://github.com/a/b/commit/",
+		"ssh://git@github.com/a/b.c.git":               "https://github.com/a/b.c/commit/",
+		"ssh://git@ssh.github.com:443/a/b.git":         "https://github.com/a/b/commit/",
+		"git://GitHub.com/a/b":                         "https://github.com/a/b/commit/",
+		"https://github.com/a/b?x":                     "https://github.com/a/b/commit/",
+		"https://gitlab.com/a/b":                       "https://gitlab.com/a/b/-/commit/",
+		"ssh://git@altssh.gitlab.com:443/a/b.git":      "https://gitlab.com/a/b/-/commit/",
+		"git@gitlab.com:group/sub/name.git":            "https://gitlab.com/group/sub/name/-/commit/",
+		"ssh://git@ssh.gitlab.freedesktop.org/o/N.git": "https://gitlab.freedesktop.org/o/N/-/commit/",
+		"https://gitlab.example.com:8443/a/b.git":      "https://gitlab.example.com:8443/a/b/-/commit/",
+		"ssh://git@gitlab.example.com:2222/a/b.git":    "https://gitlab.example.com/a/b/-/commit/",
+		"https://code.example.org/a/b":                 "https://code.example.org/a/b/-/commit/",
+		"git@code.example.org:/a/b":                    "https://code.example.org/a/b/-/commit/",
+		"https://github.com.evil.example/a/b":          "",
+		"https://evil.example/github.com/a/b":          "",
+		"git@evil.example:github.com/a/b":              "",
+		"https://notgitlab.example/a/b":                "",
+		"https://github.com/a":                         "",
+		"https://github.com/a/b/c":                     "",
+		"https://github.com/a/..":                      "",
+		"https://gitlab.com/a/b/-/tree":                "",
+		"/srv/git/a/b.git":                             "",
+		"file:///srv/git/a/b.git":                      "",
+		"../b":                                         "",
+		"":                                             "",
 	} {
-		r, ok := ParseRemote(remote)
-		if got := strings.TrimSuffix(r.String(), "/"); ok != (want != "") || ok && got != want {
-			t.Errorf("%s: got %s, %v; want %q", remote, got, ok, want)
+		r, ok := ParseRemote(remote, []string{"code.example.org"})
+		if ok != (want != "") || ok && r.CommitURL() != want {
+			t.Errorf("%s: got %+v, %v; want %q", remote, r, ok, want)
 		}
 	}
 }
 
-func serve(t *testing.T, token string, h http.HandlerFunc) *GitHub {
+var hub = Repo{GitHub, "github.com", "me/fork"}
+
+func serve(t *testing.T, token string, h http.HandlerFunc) *Client {
 	t.Helper()
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	g := NewGitHub(func(context.Context) string { return token })
-	g.api = srv.URL
+	g := New(func(context.Context, string) string { return token })
+	g.base = func(Repo) string { return srv.URL }
 	return g
 }
 
@@ -66,12 +78,12 @@ func TestPulls(t *testing.T) {
 			{"number":6,"title":"bad link","state":"closed","html_url":"javascript:alert(1)","created_at":"2020-01-01T00:00:00Z"}
 		]`)
 	})
-	got, err := g.Pulls(context.Background(), Repo{"me", "fork"}, id)
+	got, err := g.Pulls(context.Background(), hub, id)
 	if err != nil || len(got) != 3 {
 		t.Fatalf("%+v, %v", got, err)
 	}
-	if got[0] != (Pull{"o/r", 7, "first merge", "https://github.com/o/r/pull/7", "a", "merged", "2020-02-01"}) ||
-		got[1].Number != 8 || got[2].State != "open" || got[2].Repo != "me/fork" {
+	if got[0] != (Pull{"o/r#7", "first merge", "https://github.com/o/r/pull/7", "a", "merged", "2020-02-01"}) ||
+		got[1].Name != "o/r#8" || got[2].State != "open" || got[2].Name != "me/fork#9" {
 		t.Errorf("%+v", got)
 	}
 }
@@ -105,7 +117,7 @@ func TestFailures(t *testing.T) {
 			w.WriteHeader(tc.status)
 			fmt.Fprint(w, tc.body)
 		})
-		got, err := g.Pulls(context.Background(), Repo{"o", "r"}, id)
+		got, err := g.Pulls(context.Background(), hub, id)
 		var e *Error
 		if tc.want == "" && (err != nil || got == nil || len(got) != 0) || tc.want != "" && (!errors.As(err, &e) || !strings.Contains(e.Message, tc.want)) {
 			t.Errorf("%d %s: %v, %v", tc.status, tc.body, got, err)
@@ -113,7 +125,7 @@ func TestFailures(t *testing.T) {
 	}
 	g := serve(t, "", func(http.ResponseWriter, *http.Request) { t.Error("request was sent") })
 	for _, bad := range []string{"", "HEAD", "../../user", id[:12]} {
-		if _, err := g.Pulls(context.Background(), Repo{"o", "r"}, bad); !errors.Is(err, ErrBadCommit) {
+		if _, err := g.Pulls(context.Background(), hub, bad); !errors.Is(err, ErrBadCommit) {
 			t.Errorf("%q: %v", bad, err)
 		}
 	}
@@ -130,7 +142,7 @@ func TestTokenIsNotSentToOtherHosts(t *testing.T) {
 	g := serve(t, "secret", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, strings.Replace(other.URL, "127.0.0.1", "localhost", 1), http.StatusFound)
 	})
-	if _, err := g.Pulls(context.Background(), Repo{"o", "r"}, id); err != nil {
+	if _, err := g.Pulls(context.Background(), hub, id); err != nil {
 		t.Error(err)
 	}
 }
@@ -145,9 +157,10 @@ func TestTokenSource(t *testing.T) {
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	t.Setenv("GH_TOKEN", "")
 	t.Setenv("GITHUB_TOKEN", "")
+	ctx := context.Background()
 	src := TokenSource(command.NewRunner(1))
 	for range 2 {
-		if got := src(context.Background()); got != "from-gh" {
+		if got := src(ctx, "github.com"); got != "from-gh" {
 			t.Errorf("got %q", got)
 		}
 	}
@@ -155,12 +168,29 @@ func TestTokenSource(t *testing.T) {
 		t.Errorf("gh ran %d times", len(b)/2)
 	}
 	t.Setenv("GITHUB_TOKEN", "from-env")
-	if got := TokenSource(command.NewRunner(1))(context.Background()); got != "from-env" {
+	if got := src(ctx, "github.com"); got != "from-env" {
 		t.Errorf("got %q", got)
 	}
 	t.Setenv("GITHUB_TOKEN", "")
 	t.Setenv("PATH", t.TempDir())
-	if got := TokenSource(command.NewRunner(1))(context.Background()); got != "" {
+	if got := TokenSource(command.NewRunner(1))(ctx, "github.com"); got != "" {
 		t.Errorf("without gh: %q", got)
+	}
+}
+
+func TestGitLabTokenStaysWithItsServer(t *testing.T) {
+	src := TokenSource(command.NewRunner(1))
+	t.Setenv("GITLAB_TOKEN", "secret")
+	for _, c := range []struct{ setting, host, want string }{
+		{"", "gitlab.com", "secret"},
+		{"", "gitlab.example.com", ""},
+		{"gitlab.example.com", "gitlab.example.com", "secret"},
+		{"https://GitLab.example.com/", "gitlab.example.com", "secret"},
+		{"gitlab.example.com", "gitlab.com", ""},
+	} {
+		t.Setenv("GITLAB_HOST", c.setting)
+		if got := src(context.Background(), c.host); got != c.want {
+			t.Errorf("GITLAB_HOST=%s, host %s: got %q", c.setting, c.host, got)
+		}
 	}
 }

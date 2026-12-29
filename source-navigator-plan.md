@@ -32,9 +32,9 @@
 4. クリック動作と、段階表示の参照パネル。ここまでで MVP。
 5. 追加機能: シンボル補完(`global -c`)、ファイル名検索、ダークモード、タグが古いときの警告。
 
-## 将来の拡張: 行から commit と PR/MR を特定(blame、GitHub、lore は実装済み、GitLab は未着手)
+## 将来の拡張: 行から commit と PR/MR を特定(すべて実装済み)
 - 行を選択 → `git blame --porcelain -L` → commit 情報をパネルに表示。実測は 1 行で crun 約 0.2 秒、カーネル 0.6〜0.8 秒。
-- PR/MR は remote URL からホストを判定し、GitHub は `commits/{sha}/pulls`、GitLab は `commits/{sha}/merge_requests` の API で引く。
+- PR/MR は remote URL からホストを判定し、GitHub は `commits/{sha}/pulls`、GitLab は `commits/{sha}/merge_requests` の API で引く。GitLab の fork では fork 元のプロジェクトにも問い合わせる。merge 時に rebase された commit は API で見つからないので、手元の merge commit の本文にある MR の URL を使う。
 - 整形だけの commit に当たることがある(crun の `container.c:3549` は clang-format の PR #471)。「この commit より前を blame」で遡れるようにする。
 - カーネルは特別扱いし、PR の代わりに lore.kernel.org の投稿メールを特定する。ルート commit か remote URL で判定し、設定でも指定できるようにする。
   - `Link:` 行が msgid.link / lore / lkml を指すなら、その Message-ID で直行(直近 5000 commit の 64%)。

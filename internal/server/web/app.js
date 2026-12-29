@@ -390,12 +390,12 @@ function renderBlame(file, result, previous) {
   for (const group of result.groups) box.append(blameGroup(file, result, group, again));
 }
 
-// commitID shows a short commit ID, as a link when the repository is on GitHub.
+// commitID shows a short commit ID, as a link when the repository is on GitHub or GitLab.
 function commitID(result, commit) {
   const id = el('code', { textContent: commit.id.slice(0, 12), title: commit.id });
   if (!result.web) return id;
   return el('a', {
-    href: `${result.web}/commit/${commit.id}`, target: '_blank', rel: 'noopener noreferrer', title: 'Open this commit on GitHub',
+    href: result.web + commit.id, target: '_blank', rel: 'noopener noreferrer', title: 'Open the web page of this commit',
   }, id);
 }
 
@@ -461,14 +461,16 @@ function blameGroup(file, result, { commit, line, text, origin }, again) {
 // LOOKUPS says how to find where a commit was discussed.
 const LOOKUPS = {
   pulls: {
+    api: 'pulls',
     label: 'Find PR',
     title: 'Send this commit ID to GitHub to find its pull request',
     rows: ({ pulls }) => pulls.map((p) => ({
-      url: p.url, name: `${p.repo}#${p.number}`, text: p.title, note: `${p.state} ${p.date}` + (p.author ? ` by ${p.author}` : ''),
+      url: p.url, name: p.name, text: p.title, note: `${p.state} ${p.date}` + (p.author ? ` by ${p.author}` : ''),
     })),
-    none: ({ repos }) => `GitHub knows no pull request with this commit in ${repos.join(', ')}.`,
+    none: ({ repos }) => `No pull request with this commit was found in ${repos.join(', ')}.`,
   },
   mails: {
+    api: 'mails',
     label: 'Find mail',
     title: 'Search lore.kernel.org for the date, subject and content of this commit',
     rows: ({ mails }) => mails.map((m) => ({
@@ -478,18 +480,25 @@ const LOOKUPS = {
   },
 };
 
+LOOKUPS.merges = {
+  ...LOOKUPS.pulls,
+  label: 'Find MR',
+  title: 'Send this commit ID to GitLab to find its merge request',
+  none: ({ repos }) => `No merge request with this commit was found in ${repos.join(', ')}, or in the project it was forked from, if any.`,
+};
+
 // lookupButton asks another site, through the server, about a commit.
 function lookupButton(kind, file, commit, head) {
-  const { label, title, rows, none } = LOOKUPS[kind];
+  const { api, label, title, rows, none } = LOOKUPS[kind];
   const button = el('button', { textContent: label, title });
   button.onclick = async () => {
     button.disabled = true;
     button.textContent = 'Searching…';
     try {
-      const found = await get('/api/' + kind, { file, id: commit.id }, undefined, 'POST');
+      const found = await get('/api/' + api, { file, id: commit.id }, undefined, 'POST');
       const box = el('div', { className: 'found' });
       for (const { url, name, text, note } of rows(found)) {
-        if (!/^https:\/\/(github\.com|lore\.kernel\.org)\//.test(url)) continue;
+        if (!url.startsWith('https://')) continue;
         box.append(el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' },
           el('strong', { textContent: name }), ` ${text} `, el('span', { textContent: note })));
       }

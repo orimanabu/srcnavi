@@ -277,6 +277,35 @@ func (c *Client) Details(ctx context.Context, file, id string) (*Details, error)
 	}, nil
 }
 
+// MergeOf returns the merge that brought a commit into the current branch, or
+// nil if the commit was made on the branch itself.
+func (c *Client) MergeOf(ctx context.Context, file, id string) (*Details, error) {
+	dir, err := c.commitDir(file, id)
+	if err != nil {
+		return nil, err
+	}
+	var merge, parent string
+	err = c.run(ctx, dir, func(l []byte) bool {
+		merge, parent, _ = strings.Cut(string(l), " ")
+		parent, _, _ = strings.Cut(parent, " ")
+		return false
+	}, "log", "--merges", "--ancestry-path", "--reverse", "--no-show-signature", "--no-color", "--format=%H %P", id+"..HEAD")
+	if err != nil || merge == "" {
+		return nil, err
+	}
+	// The first merge after a commit on the branch itself brought in
+	// something else. The commit is then older than its first parent.
+	own := false
+	err = c.run(ctx, dir, func([]byte) bool {
+		own = true
+		return false
+	}, "rev-list", "--max-count=1", id, "^"+parent)
+	if err != nil || !own {
+		return nil, err
+	}
+	return c.Details(ctx, file, merge)
+}
+
 // PatchID returns an ID of the content of a commit, as git patch-id does. It is
 // empty for merges and for very large commits.
 func (c *Client) PatchID(ctx context.Context, file, id string) (string, error) {

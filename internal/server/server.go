@@ -37,30 +37,32 @@ var web embed.FS
 
 // Server serves one source tree.
 type Server struct {
-	tags  *gtags.Client
-	git   *git.Client
-	net   *Online // Nil unless the user allowed network access.
-	tree  *source.Tree
-	cache *cache
-	large int64
+	tags   *gtags.Client
+	git    *git.Client
+	net    *Online // Nil unless the user allowed network access.
+	gitlab []string
+	tree   *source.Tree
+	cache  *cache
+	large  int64
 }
 
 // Online has the clients that use the network.
 type Online struct {
-	GitHub *forge.GitHub
-	Lore   *lore.Client
+	Forge *forge.Client
+	Lore  *lore.Client
 	// AlwaysLore looks for mails in every repository, not only in the kernel.
 	AlwaysLore bool
 }
 
 // New returns a server for the tree that tags covers. When online is nil it
 // never uses the network.
-func New(tags *gtags.Client, history *git.Client, online *Online) (*Server, error) {
+// The hosts in gitlab are GitLab servers whose name does not show it.
+func New(tags *gtags.Client, history *git.Client, online *Online, gitlab []string) (*Server, error) {
 	tree, err := source.OpenTree(tags.Root())
 	if err != nil {
 		return nil, err
 	}
-	return &Server{tags: tags, git: history, net: online, tree: tree, cache: newCache(cacheBytes), large: largeFileSize}, nil
+	return &Server{tags: tags, git: history, net: online, gitlab: gitlab, tree: tree, cache: newCache(cacheBytes), large: largeFileSize}, nil
 }
 
 // Handler returns the HTTP handler.
@@ -337,13 +339,13 @@ func (s *Server) checkFile(name string) error {
 	return f.Close()
 }
 
-// blameView adds to a blame what the browser needs to offer GitHub links.
+// blameView adds to a blame what the browser needs to offer links.
 type blameView struct {
 	*git.Blame
-	// Web is the GitHub page of the repository, if it has one.
+	// Web is the address of a commit on the web when its ID is appended.
 	Web string `json:"web,omitempty"`
-	// Lookup is what can be looked up for a commit: "pulls", "mails" or, when
-	// srcnavi is offline, nothing.
+	// Lookup is what can be looked up for a commit: "pulls", "merges", "mails"
+	// or, when srcnavi is offline, nothing.
 	Lookup string `json:"lookup,omitempty"`
 }
 
@@ -356,14 +358,16 @@ func (s *Server) withForge(r *http.Request, file string, b *git.Blame, err error
 		return nil, err
 	}
 	view := blameView{Blame: b}
-	repos := hubRepos(remotes)
+	repos := s.repos(remotes)
 	if len(repos) > 0 {
-		view.Web = repos[0].URL()
+		view.Web = repos[0].CommitURL()
 	}
 	switch {
 	case s.net == nil:
 	case s.net.AlwaysLore || s.isKernel(r.Context(), file, remotes):
 		view.Lookup = "mails"
+	case len(repos) > 0 && repos[0].Kind == forge.GitLab:
+		view.Lookup = "merges"
 	case len(repos) > 0:
 		view.Lookup = "pulls"
 	}
@@ -386,11 +390,11 @@ func (s *Server) isKernel(ctx context.Context, file string, remotes []string) bo
 	return slices.ContainsFunc(remotes, kernelRemote.MatchString) || s.git.HasCommit(ctx, file, kernelRoot)
 }
 
-// hubRepos returns the GitHub repositories among remotes.
-func hubRepos(remotes []string) []forge.Repo {
+// repos returns the repositories on GitHub and GitLab among remotes.
+func (s *Server) repos(remotes []string) []forge.Repo {
 	var repos []forge.Repo
 	for _, remote := range remotes {
-		if repo, ok := forge.ParseRemote(remote); ok && !slices.Contains(repos, repo) && len(repos) < maxRepos {
+		if repo, ok := forge.ParseRemote(remote, s.gitlab); ok && !slices.Contains(repos, repo) && len(repos) < maxRepos {
 			repos = append(repos, repo)
 		}
 	}
@@ -418,17 +422,17 @@ func (s *Server) pulls(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	repos := hubRepos(remotes)
+	repos := s.repos(remotes)
 	view := pullsView{Pulls: []forge.Pull{}, Repos: []string{}}
 	var failed error
 	for _, repo := range repos {
-		view.Repos = append(view.Repos, repo.String())
+		view.Repos = append(view.Repos, repo.Host+"/"+repo.Path)
 		key := pullKey{repo, id}
 		if v, ok := s.cache.get(key); ok {
 			view.Pulls = v.([]forge.Pull)
 			return view, nil
 		}
-		found, err := s.net.GitHub.Pulls(r.Context(), repo, id)
+		found, err := s.net.Forge.Pulls(r.Context(), repo, id)
 		if err != nil {
 			failed = errors.Join(failed, err)
 			continue
@@ -442,7 +446,23 @@ func (s *Server) pulls(r *http.Request) (any, error) {
 			return view, nil
 		}
 	}
+	if p, ok := s.pullFromMerge(r.Context(), name, id, repos); ok {
+		view.Pulls, failed = []forge.Pull{p}, nil
+	}
 	return view, failed
+}
+
+// pullFromMerge looks into the local history when the servers know nothing.
+func (s *Server) pullFromMerge(ctx context.Context, file, id string, repos []forge.Repo) (forge.Pull, bool) {
+	i := slices.IndexFunc(repos, func(r forge.Repo) bool { return r.Kind == forge.GitLab })
+	if i < 0 {
+		return forge.Pull{}, false
+	}
+	merge, err := s.git.MergeOf(ctx, file, id)
+	if err != nil || merge == nil {
+		return forge.Pull{}, false
+	}
+	return forge.FromMerge(repos[i], merge.Message, merge.Committed)
 }
 
 type mailKey struct{ id string }

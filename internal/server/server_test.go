@@ -53,7 +53,7 @@ func newServer(t *testing.T) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(tags, git.New(command.NewRunner(2), tags.Root()), nil)
+	s, err := New(tags, git.New(command.NewRunner(2), tags.Root()), nil, []string{"code.example.org"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,13 +244,15 @@ func TestBlameAPI(t *testing.T) {
 		remote string
 		want   string
 	}{
-		{nil, "git@github.com:o/r.git", "https://github.com/o/r "},
-		{&Online{}, "git@github.com:o/r.git", "https://github.com/o/r pulls"},
-		{&Online{AlwaysLore: true}, "git@github.com:o/r.git", "https://github.com/o/r mails"},
-		{&Online{}, "https://github.com/torvalds/linux", "https://github.com/torvalds/linux mails"},
+		{nil, "git@github.com:o/r.git", "https://github.com/o/r/commit/ "},
+		{&Online{}, "git@github.com:o/r.git", "https://github.com/o/r/commit/ pulls"},
+		{&Online{AlwaysLore: true}, "git@github.com:o/r.git", "https://github.com/o/r/commit/ mails"},
+		{&Online{}, "https://github.com/torvalds/linux", "https://github.com/torvalds/linux/commit/ mails"},
 		{&Online{}, "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git", " mails"},
 		{&Online{}, "https://git.kernel.org/pub/scm/git/git.git", " "},
 		{&Online{}, "https://example.com/r", " "},
+		{&Online{}, "ssh://git@ssh.gitlab.example.com/g/r.git", "https://gitlab.example.com/g/r/-/commit/ merges"},
+		{nil, "https://code.example.org/g/r", "https://code.example.org/g/r/-/commit/ "},
 	} {
 		cmd := exec.Command("git", "remote", "set-url", "origin", c.remote)
 		cmd.Dir = s.tags.Root()
@@ -304,7 +306,7 @@ func TestLookupsNeedPermission(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	s.net = &Online{GitHub: forge.NewGitHub(func(context.Context) string { return "" }), Lore: lore.New()}
+	s.net = &Online{Forge: forge.New(func(context.Context, string) string { return "" }), Lore: lore.New()}
 	for _, api := range []string{"pulls", "mails"} {
 		if code := post(api, "cross-site"); code != 403 {
 			t.Errorf("%s from another site: status %d", api, code)

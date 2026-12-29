@@ -227,6 +227,36 @@ func TestDetailsAndPatchID(t *testing.T) {
 	}
 }
 
+func TestMergeOf(t *testing.T) {
+	ctx := context.Background()
+	r := newRepo(t)
+	r.write("a.c", "a\n")
+	r.commit("base")
+	r.git("checkout", "-q", "-b", "topic")
+	r.write("b.c", "b\n")
+	topic := r.commit("on topic")
+	r.git("checkout", "-q", "main")
+	r.write("c.c", "c\n")
+	own := r.commit("on main")
+	r.git("merge", "-q", "--no-ff", "-m", "merge topic\n\nbody", "topic")
+	r.write("d.c", "d\n")
+	last := r.commit("last")
+	r.git("checkout", "-q", "-b", "other")
+	r.write("e.c", "e\n")
+	r.commit("on other")
+	r.git("checkout", "-q", "main")
+	r.git("merge", "-q", "--no-ff", "-m", "merge other", "other")
+	c := r.client()
+	if m, err := c.MergeOf(ctx, "a.c", topic); err != nil || m == nil || m.Message != "merge topic\n\nbody" {
+		t.Errorf("topic: %+v, %v", m, err)
+	}
+	for _, id := range []string{own, last, r.git("rev-parse", "HEAD")} {
+		if m, err := c.MergeOf(ctx, "a.c", id); err != nil || m != nil {
+			t.Errorf("%s: %+v, %v", id, m, err)
+		}
+	}
+}
+
 func TestErrors(t *testing.T) {
 	ctx := context.Background()
 	r := newRepo(t)

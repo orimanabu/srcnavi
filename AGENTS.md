@@ -16,7 +16,7 @@ The design, measurements and roadmap are in `source-navigator-plan.md` (Japanese
 making design decisions, and update it when a decision changes.
 
 Status: steps 1-5 of the implementation steps in the plan are done. Of the future extension,
-git blame, GitHub pull requests and mails on lore.kernel.org are done; GitLab is not started.
+git blame, pull requests on GitHub, merge requests on GitLab, and mails on lore.kernel.org are done.
 
 ## Layout
 
@@ -24,7 +24,7 @@ git blame, GitHub pull requests and mails on lore.kernel.org are done; GitLab is
 - `internal/command`: runs external programs, streams their output, limits and cancels them.
 - `internal/gtags`: queries `global`, parses its output, orders and pages results.
 - `internal/git`: runs `git blame`, and follows lines past a commit. Local repositories only.
-- `internal/forge`: finds pull requests on GitHub. Uses the network.
+- `internal/forge`: finds pull requests on GitHub and merge requests on GitLab. Uses the network.
 - `internal/lore`: finds the mails of kernel commits on lore.kernel.org. Uses the network.
 - `internal/source`: safe file access and HTML rendering.
 - `internal/server`: HTTP API, cache, and the web interface in `web/`.
@@ -79,7 +79,8 @@ of `kernel/sched/core.c` within 1 s.
 - Treat the source tree as read-only. Never run `gtags` or `global -u` on it automatically.
 - Escape all source text and file names before putting them in HTML.
 - Browsing must make no external network requests. The planned commit, PR/MR and mailing list lookup
-  is the only exception: it needs the `-online` flag and runs only when the user asks for it. Requests
+  is the only exception: it needs the `-online` flag and runs only when the user asks for it. Send
+  a token only to the server that it belongs to. Requests
   that cause network access must be POST and refuse other origins.
 
 ## Testing

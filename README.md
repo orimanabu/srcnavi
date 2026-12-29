@@ -19,6 +19,12 @@ the repository name and the commit ID, only when you press it. It uses the token
 `GITHUB_TOKEN`, or the login of the `gh` command. Without any of these, only public repositories work
 and GitHub allows few requests. Without `-online`, srcnavi never uses the network.
 
+For repositories on GitLab the button is "Find MR". It also finds the merge requests of the project that a
+fork was made from. If the server does not know the commit, srcnavi looks for a link in the merge commit
+that brought it in. For private projects, put a token with the scope `read_api` in `GITLAB_TOKEN`, and
+the name of the server in `GITLAB_HOST` unless it is gitlab.com. Servers whose names do not start with
+"gitlab" must be listed, for example `-gitlab salsa.debian.org,invent.kde.org`.
+
 In a Linux kernel tree the button is "Find mail" instead. It opens the mail that the commit names in a
 `Link:` line, or else searches lore.kernel.org for the author date, the subject and the patch ID of the
 commit. Results that do not match exactly are shown as candidates. `-lore` offers this in every
@@ -30,7 +36,7 @@ Flags: `-port` changes the port (0 picks a free one), and `-global` sets the pat
 - Click a definition, or Shift+click any symbol, to list its references.
 - With lines selected, press `b` or the Blame button to list the commits that last changed them.
   "Blame before this" follows the lines past a commit, which helps when it only changed formatting.
-  If the repository has a GitHub remote, the commit ID links to the commit on GitHub.
+  If the repository has a remote on GitHub or GitLab, the commit ID links to its page there.
 - Press `/` to find a file or symbol. Several words narrow down a path, for example `sched core`.
 - Click a line number to link to the line. Shift+click another one to select a range.
 
