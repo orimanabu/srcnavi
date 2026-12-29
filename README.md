@@ -46,6 +46,13 @@ after the tags were made, a warning asks you to run `global -u`, because its lin
 The server listens on 127.0.0.1 only and never writes to the source tree. It has no login, so other
 users of the same machine can read the tree through it.
 
+## Development
+
+`go test ./...` runs all tests. The tests of the web interface need Chrome or Chromium, `gtags` and
+`git`, and are skipped if one is missing. `SRCNAVI_CHROME` sets the path of the browser, and
+`SRCNAVI_BROWSER_TEST=required` makes a missing program an error. `go test -short ./...` leaves these
+tests out.
+
 ## License
 
 MIT

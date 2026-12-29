@@ -27,6 +27,7 @@ git blame, pull requests on GitHub, merge requests on GitLab, and mails on lore.
 - `internal/forge`: finds pull requests on GitHub and merge requests on GitLab. Uses the network.
 - `internal/lore`: finds the mails of kernel commits on lore.kernel.org. Uses the network.
 - `internal/source`: safe file access and HTML rendering.
+- `internal/browsertest`: tests of the web interface in Chrome.
 - `internal/server`: HTTP API, cache, and the web interface in `web/`.
 
 ## Rules
@@ -89,4 +90,8 @@ of `kernel/sched/core.c` within 1 s.
 - For integration tests, run `gtags` on a small C tree in a temporary directory. Never use the user's
   real source trees as writable fixtures.
 - Before finishing a change, run `gofmt -l .`, `go vet ./...` and `go test ./...`.
-- Check UI changes in a browser as well.
+- `internal/browsertest` tests the web interface in Chrome, as a part of `go test ./...`. Add a test there
+  for every UI change. The tests are skipped without Chrome, so check with
+  `go test -v ./internal/browsertest` that they ran. `go test -short ./...` leaves them out.
+- Tests must not use the network. Replace the `HTTP` field of the clients in `internal/forge` and
+  `internal/lore` instead.

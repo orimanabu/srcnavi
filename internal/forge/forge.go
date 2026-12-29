@@ -126,7 +126,8 @@ func ParseRemote(remote string, gitlabHosts []string) (Repo, bool) {
 
 // Client asks GitHub and GitLab servers.
 type Client struct {
-	client *http.Client
+	// HTTP can be replaced in tests.
+	HTTP *http.Client
 	// token returns the credentials for a host, or an empty string for
 	// anonymous requests.
 	token func(ctx context.Context, host string) string
@@ -137,7 +138,7 @@ type Client struct {
 
 // New returns a client that takes credentials from token.
 func New(token func(ctx context.Context, host string) string) *Client {
-	return &Client{client: &http.Client{Timeout: 20 * time.Second}, token: token, base: apiURL}
+	return &Client{HTTP: &http.Client{Timeout: 20 * time.Second}, token: token, base: apiURL}
 }
 
 func apiURL(r Repo) string {
@@ -201,7 +202,7 @@ func (c *Client) get(ctx context.Context, repo Repo, path string, header map[str
 		// The HTTP client drops this header when it is sent to another host.
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	res, err := c.client.Do(req)
+	res, err := c.HTTP.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

@@ -74,17 +74,18 @@ type Mail struct {
 
 // Client asks lore.kernel.org.
 type Client struct {
-	client *http.Client
-	site   string
-	slots  chan struct{}
+	// HTTP can be replaced in tests.
+	HTTP  *http.Client
+	site  string
+	slots chan struct{}
 }
 
 // New returns a client for lore.kernel.org.
 func New() *Client {
 	return &Client{
-		client: &http.Client{Timeout: 25 * time.Second},
-		site:   siteURL,
-		slots:  make(chan struct{}, maxRequests),
+		HTTP:  &http.Client{Timeout: 25 * time.Second},
+		site:  siteURL,
+		slots: make(chan struct{}, maxRequests),
 	}
 }
 
@@ -209,7 +210,7 @@ func (c *Client) get(ctx context.Context, path string, limit int64) ([]byte, err
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "srcnavi")
-	res, err := c.client.Do(req)
+	res, err := c.HTTP.Do(req)
 	var body []byte
 	if err == nil {
 		defer res.Body.Close()
