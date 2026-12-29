@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>srcnavi</title>
+<link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header>
+  <a id="home" href="/">srcnavi</a>
+  <span id="path"></span>
+  <span id="status" role="status"></span>
+</header>
+<nav id="tree" aria-label="Files"></nav>
+<main id="code" tabindex="-1"></main>
+<section id="panel" aria-label="Symbol" hidden>
+  <div id="grip"></div>
+  <div id="bar">
+    <strong id="name"></strong>
+    <div id="tabs" role="tablist"></div>
+    <span id="count"></span>
+    <input id="dir" type="search" placeholder="Limit to directory, then Enter" aria-label="Limit to directory" spellcheck="false">
+    <button id="close" aria-label="Close panel">×</button>
+  </div>
+  <div id="results"></div>
+</section>
+</body>
+</html>

@@ -15,7 +15,15 @@ srcnavi ~/devel/src/github.com/torvalds/linux    # then open http://127.0.0.1:80
 The design, measurements and roadmap are in `source-navigator-plan.md` (Japanese). Read it before
 making design decisions, and update it when a decision changes.
 
-Status: no code yet. The next step is the MVP, steps 1-4 of the implementation steps in the plan.
+Status: the MVP works (steps 1-4 of the implementation steps in the plan). Step 5 is next.
+
+## Layout
+
+- `main.go`: flags and startup.
+- `internal/command`: runs external programs, streams their output, limits and cancels them.
+- `internal/gtags`: queries `global`, parses its output, orders and pages results.
+- `internal/source`: safe file access and HTML rendering.
+- `internal/server`: HTTP API, cache, and the web interface in `web/`.
 
 ## Rules
 

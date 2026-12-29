@@ -1,0 +1,291 @@
+// Package server provides the web interface.
+package server
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	"github.com/orimanabu/srcnavi/internal/gtags"
+	"github.com/orimanabu/srcnavi/internal/source"
+)
+
+const (
+	pageSize      = 200
+	maxChunk      = 1000
+	cacheBytes    = 128 << 20
+	largeFileSize = 2 << 20
+)
+
+//go:embed web
+var web embed.FS
+
+// Server serves one source tree.
+type Server struct {
+	tags  *gtags.Client
+	tree  *source.Tree
+	cache *cache
+	large int64
+}
+
+// New returns a server for the tree that tags covers.
+func New(tags *gtags.Client) (*Server, error) {
+	tree, err := source.OpenTree(tags.Root())
+	if err != nil {
+		return nil, err
+	}
+	return &Server{tags: tags, tree: tree, cache: newCache(cacheBytes), large: largeFileSize}, nil
+}
+
+// Handler returns the HTTP handler.
+func (s *Server) Handler() http.Handler {
+	assets, err := fs.Sub(web, "web")
+	if err != nil {
+		panic(err)
+	}
+	page := func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, assets, "app.html")
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", page)
+	mux.HandleFunc("GET /src/", page)
+	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(assets)))
+	mux.HandleFunc("GET /api/info", api(s.info))
+	mux.HandleFunc("GET /api/tree", api(s.list))
+	mux.HandleFunc("GET /api/file", api(s.file))
+	mux.HandleFunc("GET /api/lines", api(s.lines))
+	mux.HandleFunc("GET /api/def", api(s.find(gtags.Definition)))
+	mux.HandleFunc("GET /api/ref", api(s.find(gtags.Reference)))
+	mux.HandleFunc("GET /api/sym", api(s.find(gtags.Symbol)))
+	return protect(mux)
+}
+
+// protect rejects requests for other hosts, which stops DNS rebinding, and
+// sets headers that limit what a page can do.
+func protect(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !localHost(r.Host) {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		h.Set("Cache-Control", "no-cache")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func localHost(hostport string) bool {
+	host, _, err := net.SplitHostPort(hostport)
+	if err != nil {
+		host = hostport
+	}
+	return host == "localhost" || host == "127.0.0.1"
+}
+
+// api adapts a function that returns a JSON value or an error.
+func api(fn func(r *http.Request) (any, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		v, err := fn(r)
+		if r.Context().Err() != nil {
+			return // The browser is no longer waiting.
+		}
+		status := http.StatusOK
+		if err != nil {
+			status = statusOf(err)
+			msg := err.Error()
+			if status == http.StatusInternalServerError {
+				log.Printf("%s: %v", r.URL, err)
+			}
+			v = map[string]string{"error": msg}
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(status)
+		enc := json.NewEncoder(w)
+		// The nosniff header makes escaping unnecessary, and it would make
+		// the HTML in responses several times larger.
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(v); err != nil && r.Context().Err() == nil {
+			log.Printf("%s: %v", r.URL, err)
+		}
+	}
+}
+
+var errBadRequest = errors.New("bad request")
+
+func statusOf(err error) int {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return http.StatusNotFound
+	case errors.Is(err, fs.ErrPermission):
+		return http.StatusForbidden
+	case errors.Is(err, errBadRequest), errors.Is(err, gtags.ErrBadName), errors.Is(err, gtags.ErrBadCursor),
+		errors.Is(err, source.ErrBadPath), errors.Is(err, source.ErrNotFile):
+		return http.StatusBadRequest
+	}
+	return http.StatusInternalServerError
+}
+
+func (s *Server) info(*http.Request) (any, error) {
+	return map[string]string{"root": s.tags.Root(), "name": filepath.Base(s.tags.Root())}, nil
+}
+
+func (s *Server) list(r *http.Request) (any, error) {
+	dir := r.FormValue("dir")
+	if dir == "" {
+		dir = "."
+	}
+	return s.tree.List(dir)
+}
+
+// fileView is the answer for one file. A large file has no HTML here; the
+// browser asks for its lines in parts.
+type fileView struct {
+	Path   string `json:"path"`
+	Lines  int    `json:"lines"`
+	HTML   string `json:"html"`
+	Large  bool   `json:"large,omitempty"`
+	Binary bool   `json:"binary,omitempty"`
+	Tagged bool   `json:"tagged,omitempty"`
+}
+
+type fileKey struct {
+	kind  string
+	path  string
+	mtime time.Time
+	size  int64
+	tags  time.Time
+}
+
+func (s *Server) file(r *http.Request) (any, error) {
+	name := r.FormValue("path")
+	f, st, err := s.tree.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	view := &fileView{Path: name}
+	if view.Binary, err = source.IsBinary(f); err != nil || view.Binary {
+		return view, err
+	}
+	if st.Size() > s.large {
+		x, err := s.index(name, f, st)
+		if err != nil {
+			return nil, err
+		}
+		view.Large, view.Lines, view.Tagged = true, x.Lines, true
+		return view, nil
+	}
+	key := fileKey{"html", name, st.ModTime(), st.Size(), s.tags.Version()}
+	if v, ok := s.cache.get(key); ok {
+		return v, nil
+	}
+	text, err := io.ReadAll(f)
+	if err != nil {
+		return nil, err
+	}
+	tags, err := s.tags.File(r.Context(), name)
+	if err != nil {
+		if r.Context().Err() != nil {
+			return nil, err
+		}
+		// The source is still useful without links.
+		log.Printf("tags of %s: %v", name, err)
+	}
+	lines := source.SplitLines(text)
+	view.Lines, view.Tagged = len(lines), tags != nil
+	view.HTML = source.Render(name, lines, tags)
+	if err == nil {
+		s.cache.add(key, view, len(view.HTML)+256)
+	}
+	return view, nil
+}
+
+func (s *Server) index(name string, f io.ReadSeeker, st fs.FileInfo) (*source.LineIndex, error) {
+	key := fileKey{kind: "index", path: name, mtime: st.ModTime(), size: st.Size()}
+	if v, ok := s.cache.get(key); ok {
+		return v.(*source.LineIndex), nil
+	}
+	x, err := source.NewLineIndex(f)
+	if err == nil {
+		s.cache.add(key, x, x.Size())
+	}
+	return x, err
+}
+
+func (s *Server) lines(r *http.Request) (any, error) {
+	from, err1 := strconv.Atoi(r.FormValue("from"))
+	count, err2 := strconv.Atoi(r.FormValue("count"))
+	if err1 != nil || err2 != nil || from < 1 || count < 1 || count > maxChunk {
+		return nil, errBadRequest
+	}
+	name := r.FormValue("path")
+	f, st, err := s.tree.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	x, err := s.index(name, f, st)
+	if err != nil {
+		return nil, err
+	}
+	lines, err := x.Read(f, from, count)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{"html": source.RenderPlain(lines, from)}, nil
+}
+
+func (s *Server) find(kind gtags.Kind) func(*http.Request) (any, error) {
+	return func(r *http.Request) (any, error) {
+		q := gtags.Query{
+			Kind: kind, Name: r.FormValue("name"), File: r.FormValue("file"),
+			Dir: r.FormValue("dir"), Cursor: r.FormValue("cursor"), Limit: pageSize,
+		}
+		if q.File != "" && !fs.ValidPath(q.File) {
+			return nil, source.ErrBadPath
+		}
+		if q.Dir != "" && !s.tree.IsDir(q.Dir) {
+			return nil, errors.Join(errBadRequest, errors.New("no such directory: "+q.Dir))
+		}
+		if q.Dir == "." {
+			q.Dir = ""
+		}
+		return s.tags.Find(r.Context(), q)
+	}
+}
+
+// Run serves on ln until ctx is cancelled.
+func (s *Server) Run(ctx context.Context, ln net.Listener) error {
+	srv := &http.Server{
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-ctx.Done()
+		stop, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		srv.Shutdown(stop)
+	}()
+	err := srv.Serve(ln)
+	if errors.Is(err, http.ErrServerClosed) {
+		<-done
+		return nil
+	}
+	return err
+}

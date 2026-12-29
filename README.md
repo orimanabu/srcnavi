@@ -1,0 +1,28 @@
+# srcnavi
+
+A local web server for browsing a source tree that has been indexed by
+[GNU Global](https://www.gnu.org/software/global/). It works on trees as large as the Linux kernel.
+
+## Usage
+
+Requires Go to build, and the `global` command at run time.
+
+```
+go install github.com/orimanabu/srcnavi@latest
+
+cd ~/src/linux && gtags      # once, to create the tags
+srcnavi ~/src/linux          # then open http://127.0.0.1:8080
+```
+
+Flags: `-port` changes the port (0 picks a free one), and `-global` sets the path of `global`.
+
+- Click a symbol to go to its definition. If there are several, choose from the list.
+- Click a definition, or Shift+click any symbol, to list its references.
+- Click a line number to link to the line. Shift+click another one to select a range.
+
+The server listens on 127.0.0.1 only and never writes to the source tree. It has no login, so other
+users of the same machine can read the tree through it.
+
+## License
+
+MIT
