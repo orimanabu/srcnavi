@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/orimanabu/srcnavi/internal/command"
+	"github.com/orimanabu/srcnavi/internal/git"
 	"github.com/orimanabu/srcnavi/internal/gtags"
 	"github.com/orimanabu/srcnavi/internal/server"
 )
@@ -46,11 +47,12 @@ func main() {
 func run(dir, global string, port int) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	tags, err := gtags.Open(ctx, command.NewRunner(maxCommands), global, dir)
+	runner := command.NewRunner(maxCommands)
+	tags, err := gtags.Open(ctx, runner, global, dir)
 	if err != nil {
 		return err
 	}
-	srv, err := server.New(tags)
+	srv, err := server.New(tags, git.New(runner, tags.Root()))
 	if err != nil {
 		return err
 	}

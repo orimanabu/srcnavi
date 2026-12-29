@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/orimanabu/srcnavi/internal/git"
 	"github.com/orimanabu/srcnavi/internal/gtags"
 	"github.com/orimanabu/srcnavi/internal/source"
 )
@@ -33,18 +34,19 @@ var web embed.FS
 // Server serves one source tree.
 type Server struct {
 	tags  *gtags.Client
+	git   *git.Client
 	tree  *source.Tree
 	cache *cache
 	large int64
 }
 
 // New returns a server for the tree that tags covers.
-func New(tags *gtags.Client) (*Server, error) {
+func New(tags *gtags.Client, history *git.Client) (*Server, error) {
 	tree, err := source.OpenTree(tags.Root())
 	if err != nil {
 		return nil, err
 	}
-	return &Server{tags: tags, tree: tree, cache: newCache(cacheBytes), large: largeFileSize}, nil
+	return &Server{tags: tags, git: history, tree: tree, cache: newCache(cacheBytes), large: largeFileSize}, nil
 }
 
 // Handler returns the HTTP handler.
@@ -69,6 +71,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sym", api(s.find(gtags.Symbol)))
 	mux.HandleFunc("GET /api/complete", api(s.complete))
 	mux.HandleFunc("GET /api/files", api(s.files))
+	mux.HandleFunc("GET /api/blame", api(s.blame))
+	mux.HandleFunc("GET /api/blame/before", api(s.blameBefore))
+	mux.HandleFunc("GET /api/commit", api(s.commit))
 	return protect(mux)
 }
 
@@ -129,12 +134,16 @@ func api(fn func(r *http.Request) (any, error)) http.HandlerFunc {
 var errBadRequest = errors.New("bad request")
 
 func statusOf(err error) int {
+	var gitErr *git.Error
 	switch {
+	case errors.As(err, &gitErr):
+		return http.StatusUnprocessableEntity
 	case errors.Is(err, fs.ErrNotExist):
 		return http.StatusNotFound
 	case errors.Is(err, fs.ErrPermission):
 		return http.StatusForbidden
 	case errors.Is(err, errBadRequest), errors.Is(err, gtags.ErrBadName), errors.Is(err, gtags.ErrBadCursor),
+		errors.Is(err, git.ErrBadRange), errors.Is(err, git.ErrBadCommit),
 		errors.Is(err, source.ErrBadPath), errors.Is(err, source.ErrNotFile):
 		return http.StatusBadRequest
 	}
@@ -281,6 +290,65 @@ func (s *Server) complete(r *http.Request) (any, error) {
 
 func (s *Server) files(r *http.Request) (any, error) {
 	return s.tags.FindPaths(r.Context(), r.FormValue("q"), maxSuggest)
+}
+
+// lineRange reads the parameters from and to.
+func lineRange(r *http.Request) (from, to int, err error) {
+	from, err1 := strconv.Atoi(r.FormValue("from"))
+	to, err2 := strconv.Atoi(r.FormValue("to"))
+	if err1 != nil || err2 != nil {
+		return 0, 0, errBadRequest
+	}
+	return from, to, nil
+}
+
+// checkFile makes sure that a path names a file inside the tree before git
+// gets to see it.
+func (s *Server) checkFile(name string) error {
+	f, _, err := s.tree.Open(name)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+func (s *Server) blame(r *http.Request) (any, error) {
+	from, to, err := lineRange(r)
+	if err != nil {
+		return nil, err
+	}
+	name := r.FormValue("path")
+	if err := s.checkFile(name); err != nil {
+		return nil, err
+	}
+	return s.git.File(r.Context(), name, from, to)
+}
+
+func (s *Server) blameBefore(r *http.Request) (any, error) {
+	from, to, err := lineRange(r)
+	if err != nil {
+		return nil, err
+	}
+	name := r.FormValue("file")
+	if err := s.checkFile(name); err != nil {
+		return nil, err
+	}
+	return s.git.Before(r.Context(), name, git.Origin{
+		Commit: r.FormValue("commit"), Path: r.FormValue("path"), From: from, To: to,
+		Parent: r.FormValue("parent"), ParentPath: r.FormValue("parentPath"),
+	})
+}
+
+func (s *Server) commit(r *http.Request) (any, error) {
+	name := r.FormValue("file")
+	if err := s.checkFile(name); err != nil {
+		return nil, err
+	}
+	msg, err := s.git.Message(r.Context(), name, r.FormValue("id"))
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{"message": msg}, nil
 }
 
 // Run serves on ln until ctx is cancelled.

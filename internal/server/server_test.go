@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/orimanabu/srcnavi/internal/command"
+	"github.com/orimanabu/srcnavi/internal/git"
 	"github.com/orimanabu/srcnavi/internal/gtags"
 )
 
@@ -50,7 +51,7 @@ func newServer(t *testing.T) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(tags)
+	s, err := New(tags, git.New(command.NewRunner(2), tags.Root()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,22 +199,71 @@ func TestSuggestAPI(t *testing.T) {
 	}
 }
 
+func TestBlameAPI(t *testing.T) {
+	s := newServer(t)
+	var failure map[string]string
+	get(t, s, "/api/blame", url.Values{"path": {"calls.c"}, "from": {"1"}, "to": {"2"}}, 422, &failure)
+	if !strings.Contains(failure["error"], "not a git repository") {
+		t.Errorf("without a repository: %v", failure)
+	}
+	commit := func(msg string) {
+		t.Helper()
+		for _, args := range [][]string{{"init", "-q"}, {"add", "calls.c"}, {"commit", "-q", "-m", msg}} {
+			cmd := exec.Command("git", append([]string{"-c", "user.name=Ann", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+			cmd.Dir = s.tags.Root()
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v: %s", args, err, out)
+			}
+		}
+	}
+	commit("first")
+	if err := os.WriteFile(filepath.Join(s.tags.Root(), "calls.c"), []byte("void calls(int x)\n{\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commit("second\n\nWhy.")
+	var b git.Blame
+	get(t, s, "/api/blame", url.Values{"path": {"calls.c"}, "from": {"1"}, "to": {"1"}}, 200, &b)
+	if len(b.Groups) != 1 || b.Groups[0].Commit.Summary != "second" {
+		t.Fatalf("%+v", b)
+	}
+	o := b.Groups[0].Origin
+	var msg map[string]string
+	get(t, s, "/api/commit", url.Values{"file": {"calls.c"}, "id": {o.Commit}}, 200, &msg)
+	if msg["message"] != "second\n\nWhy." {
+		t.Errorf("%v", msg)
+	}
+	get(t, s, "/api/blame/before", url.Values{
+		"file": {"calls.c"}, "commit": {o.Commit}, "path": {o.Path}, "from": {"1"}, "to": {"1"},
+		"parent": {o.Parent}, "parentPath": {o.ParentPath},
+	}, 200, &b)
+	if len(b.Groups) != 1 || b.Groups[0].Commit.Summary != "first" || b.Groups[0].Text[0] != "void calls(void)" {
+		t.Errorf("%+v", b)
+	}
+}
+
 func TestBadRequests(t *testing.T) {
 	s := newServer(t)
 	for target, status := range map[string]int{
-		"/api/file?path=../x":               400,
-		"/api/file?path=/etc/passwd":        400,
-		"/api/file?path=src":                400,
-		"/api/file?path=none.c":             404,
-		"/api/tree?dir=..":                  400,
-		"/api/def?name=.*":                  400,
-		"/api/complete?prefix=-v":           400,
-		"/api/def?name=foo&dir=none":        400,
-		"/api/def?name=foo&dir=../..":       400,
-		"/api/ref?name=foo&file=../a.c":     400,
-		"/api/ref?name=foo&cursor=9:9":      400,
-		"/api/lines?path=big.h&from=0":      400,
-		"/api/lines?path=x&from=1&count=9e": 400,
+		"/api/file?path=../x":                        400,
+		"/api/file?path=/etc/passwd":                 400,
+		"/api/file?path=src":                         400,
+		"/api/file?path=none.c":                      404,
+		"/api/tree?dir=..":                           400,
+		"/api/def?name=.*":                           400,
+		"/api/complete?prefix=-v":                    400,
+		"/api/blame?path=../x&from=1&to=1":           400,
+		"/api/blame?path=calls.c&from=1":             400,
+		"/api/blame?path=big.h&from=1&to=900":        400,
+		"/api/blame/before?file=../x&from=1&to=1":    400,
+		"/api/blame/before?file=calls.c&from=1&to=1": 400,
+		"/api/commit?file=calls.c&id=HEAD":           400,
+		"/api/commit?file=/etc/passwd&id=HEAD":       400,
+		"/api/def?name=foo&dir=none":                 400,
+		"/api/def?name=foo&dir=../..":                400,
+		"/api/ref?name=foo&file=../a.c":              400,
+		"/api/ref?name=foo&cursor=9:9":               400,
+		"/api/lines?path=big.h&from=0":               400,
+		"/api/lines?path=x&from=1&count=9e":          400,
 	} {
 		if w := request(s, "localhost", target); w.Code != status {
 			t.Errorf("%s: status %d, want %d: %s", target, w.Code, status, w.Body)

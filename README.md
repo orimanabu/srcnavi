@@ -5,7 +5,7 @@ A local web server for browsing a source tree that has been indexed by
 
 ## Usage
 
-Requires Go to build, and the `global` command at run time.
+Requires Go to build, and the `global` command at run time. Blame also needs `git`.
 
 ```
 go install github.com/orimanabu/srcnavi@latest
@@ -18,6 +18,8 @@ Flags: `-port` changes the port (0 picks a free one), and `-global` sets the pat
 
 - Click a symbol to go to its definition. If there are several, choose from the list.
 - Click a definition, or Shift+click any symbol, to list its references.
+- With lines selected, press `b` or the Blame button to list the commits that last changed them.
+  "Blame before this" follows the lines past a commit, which helps when it only changed formatting.
 - Press `/` to find a file or symbol. Several words narrow down a path, for example `sched core`.
 - Click a line number to link to the line. Shift+click another one to select a range.
 

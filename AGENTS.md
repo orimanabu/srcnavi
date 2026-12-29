@@ -15,14 +15,15 @@ srcnavi ~/devel/src/github.com/torvalds/linux    # then open http://127.0.0.1:80
 The design, measurements and roadmap are in `source-navigator-plan.md` (Japanese). Read it before
 making design decisions, and update it when a decision changes.
 
-Status: steps 1-5 of the implementation steps in the plan are done. The future extension (git blame,
-PR/MR and mailing list lookup) is not started.
+Status: steps 1-5 of the implementation steps in the plan are done. Of the future extension,
+git blame is done; PR/MR and mailing list lookup is not started.
 
 ## Layout
 
 - `main.go`: flags and startup.
 - `internal/command`: runs external programs, streams their output, limits and cancels them.
 - `internal/gtags`: queries `global`, parses its output, orders and pages results.
+- `internal/git`: runs `git blame`, and follows lines past a commit. Local repositories only.
 - `internal/source`: safe file access and HTML rendering.
 - `internal/server`: HTTP API, cache, and the web interface in `web/`.
 
@@ -39,8 +40,8 @@ PR/MR and mailing list lookup) is not started.
 - Render files on demand. Never pre-generate HTML for the whole tree.
 - Query tags by running the `global` command. Do not read the tag databases directly.
 - One process serves one source tree.
-- Keep the code that runs and cancels external commands generic, not specific to `global`. It will
-  later run `git blame` too.
+- Keep the code that runs and cancels external commands generic, not specific to `global`. It
+  also runs `git`.
 
 ## Scale
 

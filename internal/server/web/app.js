@@ -206,7 +206,10 @@ function lineElement(n) {
 function markLines() {
   for (const e of $('code').querySelectorAll('.l.on')) e.classList.remove('on');
   const { from, to } = parseLocation();
-  if (!from || !current.lines) return;
+  const button = $('blame');
+  button.hidden = !from || !current.lines;
+  if (button.hidden) return;
+  button.textContent = `Blame ${rangeText(from, to)}`;
   for (let n = from; n <= Math.min(to, current.lines); n++) {
     const e = lineElement(n);
     if (e) e.classList.add('on');
@@ -240,7 +243,7 @@ function selectLine(n, extend) {
 
 // Symbols
 
-let clickedLine = 0; // Line of the last clicked symbol, 0 for the finder.
+let clickedLine = 0; // Line that the panel belongs to, 0 for the finder.
 
 // follow handles a click on a symbol. The class of the link is d for a
 // definition, r for a name defined in the tree, s for one that is not, and u
@@ -283,13 +286,26 @@ async function openPanel(query, kind) {
   if (page) renderPanel(query, kind, page);
 }
 
-function renderPanel(query, kind, page) {
+// showPanel opens the panel with a title and returns the empty box for results.
+function showPanel(title, file) {
   if ($('panel').hidden) {
     $('panel').hidden = false;
-    // The panel must not cover the symbol that opened it.
-    if (clickedLine && query.file === current.path && !lineInView(clickedLine)) scrollToLine(clickedLine);
+    // The panel must not cover the line that opened it.
+    if (clickedLine && file === current.path && !lineInView(clickedLine)) scrollToLine(clickedLine);
   }
-  $('name').textContent = query.name;
+  $('name').textContent = title;
+  $('name').title = title;
+  $('back').hidden = true;
+  $('tabs').replaceChildren();
+  $('dir').hidden = true;
+  $('results').replaceChildren();
+  $('results').scrollTop = 0;
+  return $('results');
+}
+
+function renderPanel(query, kind, page) {
+  const box = showPanel(query.name, query.file);
+  $('dir').hidden = false;
   $('dir').value = query.dir;
   const kinds = kind === 'sym' ? ['sym'] : ['def', 'ref'];
   $('tabs').replaceChildren(...kinds.map((k) => {
@@ -302,9 +318,6 @@ function renderPanel(query, kind, page) {
     if (ev.key !== 'Enter') return;
     openPanel({ ...query, dir: $('dir').value.trim().replace(/^\.?\/+|\/+$/g, '') }, kind);
   };
-  const box = $('results');
-  box.replaceChildren();
-  box.scrollTop = 0;
   let shown = 0;
   let lastPath = null;
   const word = new RegExp(`(?<![\\p{L}\\p{N}_])${query.name}(?![\\p{L}\\p{N}_])`, 'u');
@@ -344,6 +357,95 @@ function renderPanel(query, kind, page) {
     }
   };
   add(page);
+}
+
+// Blame
+
+const rangeText = (from, to) => (from === to ? `L${from}` : `L${from}-L${to}`);
+
+async function blameSelection() {
+  const { from, to } = parseLocation();
+  if (!from || !current.lines) return;
+  clickedLine = from;
+  const file = current.path;
+  const result = await startSearch({ path: file, from, to: Math.min(to, current.lines) }, 'blame');
+  if (result) renderBlame(file, result, null);
+}
+$('blame').onclick = blameSelection;
+
+// renderBlame lists the commits behind some lines. The file selects the
+// repository; previous is a function that returns to the view before this one.
+function renderBlame(file, result, previous) {
+  const range = result.groups.length ? ' ' + rangeText(result.from, result.to) : '';
+  const version = result.commit ? ` at ${result.commit.slice(0, 12)}` : '';
+  const box = showPanel(result.path + range + version, file);
+  const commits = new Set(result.groups.map((g) => g.commit.id)).size;
+  $('count').textContent = commits === 1 ? '1 commit' : `${commits} commits`;
+  $('back').hidden = !previous;
+  $('back').onclick = previous;
+  if (!result.groups.length) {
+    box.append(el('p', { textContent: 'These lines were new in that commit. There is nothing before it.' }));
+  }
+  const again = () => renderBlame(file, result, previous);
+  for (const group of result.groups) box.append(blameGroup(file, result, group, again));
+}
+
+function blameGroup(file, result, { commit, line, text, origin }, again) {
+  const head = el('div', { className: 'commit' });
+  if (commit.uncommitted) {
+    head.append(el('strong', { textContent: 'Not committed yet' }));
+  } else {
+    head.append(
+      el('code', { textContent: commit.id.slice(0, 12), title: commit.id }),
+      el('span', { textContent: commit.date }),
+      el('span', { textContent: commit.author }),
+      el('strong', { textContent: commit.summary, title: commit.summary }),
+    );
+  }
+  const item = el('article', {}, head);
+  if (!commit.uncommitted) {
+    const toggle = el('button', { textContent: 'Message' });
+    toggle.setAttribute('aria-expanded', 'false');
+    let body = null;
+    toggle.onclick = async () => {
+      if (!body) {
+        toggle.disabled = true;
+        try {
+          const { message } = await get('/api/commit', { file, id: commit.id });
+          body = el('pre', { textContent: message, hidden: true });
+          head.after(body);
+        } catch (err) {
+          report(err);
+          return;
+        } finally {
+          toggle.disabled = false;
+        }
+      }
+      body.hidden = !body.hidden;
+      toggle.setAttribute('aria-expanded', String(!body.hidden));
+    };
+    head.append(toggle);
+  }
+  if (origin.parent) {
+    head.append(el('button', {
+      textContent: 'Blame before this',
+      title: 'Follow these lines past this change',
+      onclick: async () => {
+        const older = await startSearch({ ...origin, file }, 'blame/before');
+        if (older) renderBlame(file, older, again);
+      },
+    }));
+  } else if (commit.boundary) {
+    head.append(el('span', { textContent: 'Oldest commit in this repository' }));
+  }
+  text.forEach((code, i) => {
+    const row = [el('span', { textContent: line + i }), el('code', { textContent: code })];
+    // Lines of an old version have no place in the source view.
+    item.append(result.commit
+      ? el('div', { className: 'old' }, ...row)
+      : el('a', { href: urlOf(file, line + i) }, ...row));
+  });
+  return item;
 }
 
 const plainClick = (ev) => ev.button === 0 && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !ev.altKey;
@@ -483,6 +585,11 @@ $('query').addEventListener('focus', () => {
 });
 document.addEventListener('pointerdown', (ev) => {
   if (!ev.target.closest('#find')) closeHits();
+});
+
+addEventListener('keydown', (ev) => {
+  if (ev.key !== 'b' || ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.closest('input')) return;
+  blameSelection();
 });
 
 addEventListener('keydown', (ev) => {

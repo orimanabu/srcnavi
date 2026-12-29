@@ -32,7 +32,7 @@
 4. クリック動作と、段階表示の参照パネル。ここまでで MVP。
 5. 追加機能: シンボル補完(`global -c`)、ファイル名検索、ダークモード、タグが古いときの警告。
 
-## 将来の拡張: 行から commit と PR/MR を特定(MVP には含めない)
+## 将来の拡張: 行から commit と PR/MR を特定(blame は実装済み、PR/MR と lore は未着手)
 - 行を選択 → `git blame --porcelain -L` → commit 情報をパネルに表示。実測は 1 行で crun 約 0.2 秒、カーネル 0.6〜0.8 秒。
 - PR/MR は remote URL からホストを判定し、GitHub は `commits/{sha}/pulls`、GitLab は `commits/{sha}/merge_requests` の API で引く。
 - 整形だけの commit に当たることがある(crun の `container.c:3549` は clang-format の PR #471)。「この commit より前を blame」で遡れるようにする。

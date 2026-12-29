@@ -13,6 +13,7 @@
 <header>
   <a id="home" href="/">srcnavi</a>
   <span id="path"></span>
+  <button id="blame" title="Find the commits that last changed these lines (b)" hidden></button>
   <span id="notice"></span>
   <span id="status" role="status"></span>
   <div id="find">
@@ -23,9 +24,10 @@
 </header>
 <nav id="tree" aria-label="Files"></nav>
 <main id="code" tabindex="-1"></main>
-<section id="panel" aria-label="Symbol" hidden>
+<section id="panel" aria-label="Details" hidden>
   <div id="grip"></div>
   <div id="bar">
+    <button id="back" hidden>← Back</button>
     <strong id="name"></strong>
     <div id="tabs" role="tablist"></div>
     <span id="count"></span>
