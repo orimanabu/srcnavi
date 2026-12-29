@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -219,6 +220,32 @@ func (c *Client) Message(ctx context.Context, file, id string) (string, error) {
 		return len(lines) < maxMessage
 	}, "show", "-s", "--no-show-signature", "--no-color", "--format=%B", id)
 	return strings.TrimSpace(strings.Join(lines, "\n")), err
+}
+
+// Remotes returns the URLs of the remotes of the repository that holds file.
+// A remote called upstream comes first, then origin, then the others.
+func (c *Client) Remotes(ctx context.Context, file string) ([]string, error) {
+	dir, _, err := c.locate(file)
+	if err != nil {
+		return nil, err
+	}
+	var first, second, rest []string
+	err = c.run(ctx, dir, func(l []byte) bool {
+		// Each line is "name<TAB>URL (fetch)" or "name<TAB>URL (push)".
+		name, value, _ := strings.Cut(string(l), "\t")
+		value, isFetch := strings.CutSuffix(value, " (fetch)")
+		switch {
+		case !isFetch:
+		case name == "upstream":
+			first = append(first, value)
+		case name == "origin":
+			second = append(second, value)
+		default:
+			rest = append(rest, value)
+		}
+		return true
+	}, "remote", "-v")
+	return slices.Concat(first, second, rest), err
 }
 
 func isZero(id string) bool { return strings.Trim(id, "0") == "" }

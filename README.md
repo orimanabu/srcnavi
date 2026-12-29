@@ -14,6 +14,11 @@ cd ~/src/linux && gtags      # once, to create the tags
 srcnavi ~/src/linux          # then open http://127.0.0.1:8080
 ```
 
+With `-online`, a "Find PR" button next to each blamed commit finds its pull request on GitHub. It sends
+the repository name and the commit ID, only when you press it. It uses the token in `GH_TOKEN` or
+`GITHUB_TOKEN`, or the login of the `gh` command. Without any of these, only public repositories work
+and GitHub allows few requests. Without `-online`, srcnavi never uses the network.
+
 Flags: `-port` changes the port (0 picks a free one), and `-global` sets the path of `global`.
 
 - Click a symbol to go to its definition. If there are several, choose from the list.

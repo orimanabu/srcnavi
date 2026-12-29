@@ -32,7 +32,7 @@
 4. クリック動作と、段階表示の参照パネル。ここまでで MVP。
 5. 追加機能: シンボル補完(`global -c`)、ファイル名検索、ダークモード、タグが古いときの警告。
 
-## 将来の拡張: 行から commit と PR/MR を特定(blame は実装済み、PR/MR と lore は未着手)
+## 将来の拡張: 行から commit と PR/MR を特定(blame と GitHub は実装済み、GitLab と lore は未着手)
 - 行を選択 → `git blame --porcelain -L` → commit 情報をパネルに表示。実測は 1 行で crun 約 0.2 秒、カーネル 0.6〜0.8 秒。
 - PR/MR は remote URL からホストを判定し、GitHub は `commits/{sha}/pulls`、GitLab は `commits/{sha}/merge_requests` の API で引く。
 - 整形だけの commit に当たることがある(crun の `container.c:3549` は clang-format の PR #471)。「この commit より前を blame」で遡れるようにする。
@@ -41,7 +41,7 @@
   - なければ lore を件名と `patchid:` で検索(Atom 形式)。stable 等の転載を除き、作者一致・件名一致で順位付けする。
   - 検索結果は確定扱いにせず「候補」として出す。10 件の試行で、作者まで一致したのは 6 件、何も見つからないのが 1 件。
   - lore への照会は 1 回 約 1〜3 秒。同時実行を絞り、結果はディスクにキャッシュする。
-- 外部への通信はこの機能だけ。既定は無効とし、ボタンを押したときだけ送る(GitHub/GitLab には commit の SHA、lore には Message-ID か件名と patch-id)。
+- 外部への通信はこの機能だけ。既定は無効とし、`-online` を付けたうえでボタンを押したときだけ送る(GitHub/GitLab には commit の SHA、lore には Message-ID か件名と patch-id)。
 - 今の設計で備えること: 行選択を `#L10-L20` で表す、下部パネルをタブ式にする、外部コマンドの実行と中断を `global` 専用にしない。
 
 ## 安全性

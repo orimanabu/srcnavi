@@ -12,9 +12,11 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 
+	"github.com/orimanabu/srcnavi/internal/forge"
 	"github.com/orimanabu/srcnavi/internal/git"
 	"github.com/orimanabu/srcnavi/internal/gtags"
 	"github.com/orimanabu/srcnavi/internal/source"
@@ -35,18 +37,20 @@ var web embed.FS
 type Server struct {
 	tags  *gtags.Client
 	git   *git.Client
+	hub   *forge.GitHub // Nil unless the user allowed network access.
 	tree  *source.Tree
 	cache *cache
 	large int64
 }
 
-// New returns a server for the tree that tags covers.
-func New(tags *gtags.Client, history *git.Client) (*Server, error) {
+// New returns a server for the tree that tags covers. With a nil hub it never
+// uses the network.
+func New(tags *gtags.Client, history *git.Client, hub *forge.GitHub) (*Server, error) {
 	tree, err := source.OpenTree(tags.Root())
 	if err != nil {
 		return nil, err
 	}
-	return &Server{tags: tags, git: history, tree: tree, cache: newCache(cacheBytes), large: largeFileSize}, nil
+	return &Server{tags: tags, git: history, hub: hub, tree: tree, cache: newCache(cacheBytes), large: largeFileSize}, nil
 }
 
 // Handler returns the HTTP handler.
@@ -74,6 +78,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/blame", api(s.blame))
 	mux.HandleFunc("GET /api/blame/before", api(s.blameBefore))
 	mux.HandleFunc("GET /api/commit", api(s.commit))
+	if s.hub != nil {
+		// This sends data to GitHub, so it is a POST: other web sites must not
+		// be able to trigger it.
+		mux.Handle("POST /api/pulls", http.NewCrossOriginProtection().Handler(api(s.pulls)))
+	}
 	return protect(mux)
 }
 
@@ -135,7 +144,10 @@ var errBadRequest = errors.New("bad request")
 
 func statusOf(err error) int {
 	var gitErr *git.Error
+	var hubErr *forge.Error
 	switch {
+	case errors.As(err, &hubErr):
+		return http.StatusBadGateway
 	case errors.As(err, &gitErr):
 		return http.StatusUnprocessableEntity
 	case errors.Is(err, fs.ErrNotExist):
@@ -143,7 +155,7 @@ func statusOf(err error) int {
 	case errors.Is(err, fs.ErrPermission):
 		return http.StatusForbidden
 	case errors.Is(err, errBadRequest), errors.Is(err, gtags.ErrBadName), errors.Is(err, gtags.ErrBadCursor),
-		errors.Is(err, git.ErrBadRange), errors.Is(err, git.ErrBadCommit),
+		errors.Is(err, git.ErrBadRange), errors.Is(err, git.ErrBadCommit), errors.Is(err, forge.ErrBadCommit),
 		errors.Is(err, source.ErrBadPath), errors.Is(err, source.ErrNotFile):
 		return http.StatusBadRequest
 	}
@@ -312,6 +324,88 @@ func (s *Server) checkFile(name string) error {
 	return f.Close()
 }
 
+// blameView adds to a blame whether its commits can be looked up on GitHub.
+type blameView struct {
+	*git.Blame
+	GitHub bool `json:"github,omitempty"`
+}
+
+func (s *Server) withForge(r *http.Request, file string, b *git.Blame, err error) (any, error) {
+	if err != nil {
+		return nil, err
+	}
+	repos, err := s.hubRepos(r, file)
+	return blameView{b, len(repos) > 0}, err
+}
+
+// maxRepos limits how many repositories one lookup asks about.
+const maxRepos = 3
+
+// hubRepos returns the GitHub repositories among the remotes of a file.
+func (s *Server) hubRepos(r *http.Request, file string) ([]forge.Repo, error) {
+	if s.hub == nil {
+		return nil, nil
+	}
+	remotes, err := s.git.Remotes(r.Context(), file)
+	if err != nil {
+		return nil, err
+	}
+	var repos []forge.Repo
+	for _, remote := range remotes {
+		if repo, ok := forge.ParseRemote(remote); ok && !slices.Contains(repos, repo) && len(repos) < maxRepos {
+			repos = append(repos, repo)
+		}
+	}
+	return repos, nil
+}
+
+type pullKey struct {
+	repo forge.Repo
+	id   string
+}
+
+type pullsView struct {
+	Pulls []forge.Pull `json:"pulls"`
+	// Repos lists the repositories that were asked.
+	Repos []string `json:"repos"`
+}
+
+// pulls asks each repository in turn until one knows a pull request.
+func (s *Server) pulls(r *http.Request) (any, error) {
+	name, id := r.FormValue("file"), r.FormValue("id")
+	if err := s.checkFile(name); err != nil {
+		return nil, err
+	}
+	repos, err := s.hubRepos(r, name)
+	if err != nil {
+		return nil, err
+	}
+	view := pullsView{Pulls: []forge.Pull{}, Repos: []string{}}
+	var failed error
+	for _, repo := range repos {
+		view.Repos = append(view.Repos, repo.String())
+		key := pullKey{repo, id}
+		if v, ok := s.cache.get(key); ok {
+			view.Pulls = v.([]forge.Pull)
+			return view, nil
+		}
+		found, err := s.hub.Pulls(r.Context(), repo, id)
+		if err != nil {
+			failed = errors.Join(failed, err)
+			continue
+		}
+		if len(found) > 0 {
+			// A merge is final. Anything else can still change.
+			if found[0].State == "merged" {
+				s.cache.add(key, found, 1024*len(found))
+			}
+			view.Pulls = found
+			return view, nil
+		}
+	}
+	return view, failed
+}
+
 func (s *Server) blame(r *http.Request) (any, error) {
 	from, to, err := lineRange(r)
 	if err != nil {
@@ -321,7 +415,8 @@ func (s *Server) blame(r *http.Request) (any, error) {
 	if err := s.checkFile(name); err != nil {
 		return nil, err
 	}
-	return s.git.File(r.Context(), name, from, to)
+	b, err := s.git.File(r.Context(), name, from, to)
+	return s.withForge(r, name, b, err)
 }
 
 func (s *Server) blameBefore(r *http.Request) (any, error) {
@@ -333,10 +428,11 @@ func (s *Server) blameBefore(r *http.Request) (any, error) {
 	if err := s.checkFile(name); err != nil {
 		return nil, err
 	}
-	return s.git.Before(r.Context(), name, git.Origin{
+	b, err := s.git.Before(r.Context(), name, git.Origin{
 		Commit: r.FormValue("commit"), Path: r.FormValue("path"), From: from, To: to,
 		Parent: r.FormValue("parent"), ParentPath: r.FormValue("parentPath"),
 	})
+	return s.withForge(r, name, b, err)
 }
 
 func (s *Server) commit(r *http.Request) (any, error) {

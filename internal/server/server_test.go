@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/orimanabu/srcnavi/internal/command"
+	"github.com/orimanabu/srcnavi/internal/forge"
 	"github.com/orimanabu/srcnavi/internal/git"
 	"github.com/orimanabu/srcnavi/internal/gtags"
 )
@@ -51,7 +52,7 @@ func newServer(t *testing.T) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(tags, git.New(command.NewRunner(2), tags.Root()))
+	s, err := New(tags, git.New(command.NewRunner(2), tags.Root()), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,6 +239,42 @@ func TestBlameAPI(t *testing.T) {
 	}, 200, &b)
 	if len(b.Groups) != 1 || b.Groups[0].Commit.Summary != "first" || b.Groups[0].Text[0] != "void calls(void)" {
 		t.Errorf("%+v", b)
+	}
+}
+
+func TestPullsNeedPermission(t *testing.T) {
+	s := newServer(t)
+	post := func(site string) int {
+		r := httptest.NewRequest("POST", "/api/pulls?file=calls.c&id=HEAD", nil)
+		r.Host = "localhost"
+		r.Header.Set("Sec-Fetch-Site", site)
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		return w.Code
+	}
+	if code := post("same-origin"); code != 404 && code != 405 {
+		t.Errorf("offline: status %d", code)
+	}
+	cmd := exec.Command("git", "init", "-q")
+	cmd.Dir = s.tags.Root()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	cmd = exec.Command("git", "remote", "add", "origin", "https://github.com/o/r")
+	cmd.Dir = s.tags.Root()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	s.hub = forge.NewGitHub(func(context.Context) string { return "" })
+	if code := post("cross-site"); code != 403 {
+		t.Errorf("from another site: status %d", code)
+	}
+	// The bad commit ID is refused before anything is sent.
+	if code := post("same-origin"); code != 400 {
+		t.Errorf("bad commit: status %d", code)
+	}
+	if w := request(s, "localhost", "/api/pulls?file=calls.c&id=HEAD"); w.Code == 200 {
+		t.Error("GET was accepted")
 	}
 }
 

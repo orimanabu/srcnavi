@@ -11,8 +11,8 @@ let fileRequest = new AbortController();
 let search = null;
 let observer = null;
 
-async function get(url, params, signal) {
-  const res = await fetch(url + '?' + new URLSearchParams(params), { signal });
+async function get(url, params, signal, method = 'GET') {
+  const res = await fetch(url + '?' + new URLSearchParams(params), { signal, method });
   const body = await res.json();
   if (!res.ok) throw new Error(body.error || res.statusText);
   return body;
@@ -425,6 +425,7 @@ function blameGroup(file, result, { commit, line, text, origin }, again) {
       toggle.setAttribute('aria-expanded', String(!body.hidden));
     };
     head.append(toggle);
+    if (result.github) head.append(pullButton(file, commit, head));
   }
   if (origin.parent) {
     head.append(el('button', {
@@ -448,11 +449,39 @@ function blameGroup(file, result, { commit, line, text, origin }, again) {
   return item;
 }
 
+// pullButton asks GitHub, through the server, for the pull requests of a commit.
+function pullButton(file, commit, head) {
+  const button = el('button', { textContent: 'Find PR', title: 'Send this commit ID to GitHub to find its pull request' });
+  button.onclick = async () => {
+    button.disabled = true;
+    button.textContent = 'Asking GitHub…';
+    try {
+      const { pulls, repos } = await get('/api/pulls', { file, id: commit.id }, undefined, 'POST');
+      const box = el('div', { className: 'pulls' });
+      for (const p of pulls) {
+        if (!p.url.startsWith('https://github.com/')) continue;
+        box.append(el('a', { href: p.url, target: '_blank', rel: 'noopener noreferrer' },
+          el('strong', { textContent: `${p.repo}#${p.number}` }),
+          ` ${p.title} `,
+          el('span', { textContent: `${p.state} ${p.date}` + (p.author ? ` by ${p.author}` : '') })));
+      }
+      if (!pulls.length) box.append(el('p', { textContent: `GitHub knows no pull request with this commit in ${repos.join(', ')}.` }));
+      head.after(box);
+      button.remove();
+    } catch (err) {
+      report(err);
+      button.disabled = false;
+      button.textContent = 'Find PR';
+    }
+  };
+  return button;
+}
+
 const plainClick = (ev) => ev.button === 0 && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !ev.altKey;
 
 document.addEventListener('click', (ev) => {
   const a = ev.target.closest('a[href]');
-  if (!a || !plainClick(ev)) return;
+  if (!a || a.target || !plainClick(ev)) return;
   ev.preventDefault();
   go(a.getAttribute('href'));
 });

@@ -179,6 +179,23 @@ func TestUnusualNames(t *testing.T) {
 	}
 }
 
+func TestRemotes(t *testing.T) {
+	r := newRepo(t)
+	r.write("a.c", "a\n")
+	got, err := r.client().Remotes(context.Background(), "a.c")
+	if err != nil || len(got) != 0 {
+		t.Errorf("no remotes: %v, %v", got, err)
+	}
+	for _, name := range []string{"alice", "origin", "upstream"} {
+		r.git("remote", "add", name, "https://example.com/"+name)
+	}
+	r.git("remote", "set-url", "--push", "origin", "https://example.com/push")
+	got, err = r.client().Remotes(context.Background(), "a.c")
+	if want := "https://example.com/upstream https://example.com/origin https://example.com/alice"; err != nil || strings.Join(got, " ") != want {
+		t.Errorf("%v, %v", got, err)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	ctx := context.Background()
 	r := newRepo(t)
