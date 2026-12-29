@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>srcnavi</title>
+<script src="/static/theme.js"></script>
 <link rel="icon" href="/static/icon.svg">
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/app.js" defer></script>
@@ -12,7 +13,13 @@
 <header>
   <a id="home" href="/">srcnavi</a>
   <span id="path"></span>
+  <span id="notice"></span>
   <span id="status" role="status"></span>
+  <div id="find">
+    <input id="query" type="search" role="combobox" aria-expanded="false" aria-controls="hits" aria-autocomplete="list" aria-label="Find a file or symbol" placeholder="Find a file or symbol  ( / )" autocomplete="off" spellcheck="false">
+    <div id="hits" role="listbox" aria-label="Files and symbols" hidden></div>
+  </div>
+  <button id="theme"></button>
 </header>
 <nav id="tree" aria-label="Files"></nav>
 <main id="code" tabindex="-1"></main>

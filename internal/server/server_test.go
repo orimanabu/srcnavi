@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orimanabu/srcnavi/internal/command"
 	"github.com/orimanabu/srcnavi/internal/gtags"
@@ -92,7 +93,7 @@ func TestPagesAndAssets(t *testing.T) {
 	s := newServer(t)
 	for path, typ := range map[string]string{
 		"/": "text/html", "/src/src/foo.c": "text/html", "/static/app.js": "text/javascript",
-		"/static/app.css": "text/css", "/static/icon.svg": "image/svg+xml",
+		"/static/theme.js": "text/javascript", "/static/app.css": "text/css", "/static/icon.svg": "image/svg+xml",
 	} {
 		w := request(s, "localhost", path)
 		if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), typ) {
@@ -164,6 +165,39 @@ func TestSearchAPI(t *testing.T) {
 	}
 }
 
+func TestStale(t *testing.T) {
+	s := newServer(t)
+	file := filepath.Join(s.tags.Root(), "src/foo.c")
+	made := s.tags.Version()
+	for _, c := range []struct {
+		mtime time.Time
+		want  bool
+	}{
+		{made.Add(-time.Hour), false},
+		{made.Truncate(time.Second), false},
+		{made.Add(2 * time.Second), true},
+	} {
+		if err := os.Chtimes(file, c.mtime, c.mtime); err != nil {
+			t.Fatal(err)
+		}
+		var v fileView
+		get(t, s, "/api/file", url.Values{"path": {"src/foo.c"}}, 200, &v)
+		if v.Stale != c.want {
+			t.Errorf("file %v after tags: stale %v", c.mtime.Sub(made), v.Stale)
+		}
+	}
+}
+
+func TestSuggestAPI(t *testing.T) {
+	s := newServer(t)
+	var names, files []string
+	get(t, s, "/api/complete", url.Values{"prefix": {"fo"}}, 200, &names)
+	get(t, s, "/api/files", url.Values{"q": {"src foo"}}, 200, &files)
+	if fmt.Sprint(names, files) != "[foo] [src/foo.c]" {
+		t.Errorf("%v %v", names, files)
+	}
+}
+
 func TestBadRequests(t *testing.T) {
 	s := newServer(t)
 	for target, status := range map[string]int{
@@ -173,6 +207,7 @@ func TestBadRequests(t *testing.T) {
 		"/api/file?path=none.c":             404,
 		"/api/tree?dir=..":                  400,
 		"/api/def?name=.*":                  400,
+		"/api/complete?prefix=-v":           400,
 		"/api/def?name=foo&dir=none":        400,
 		"/api/def?name=foo&dir=../..":       400,
 		"/api/ref?name=foo&file=../a.c":     400,

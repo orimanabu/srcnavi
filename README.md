@@ -18,7 +18,11 @@ Flags: `-port` changes the port (0 picks a free one), and `-global` sets the pat
 
 - Click a symbol to go to its definition. If there are several, choose from the list.
 - Click a definition, or Shift+click any symbol, to list its references.
+- Press `/` to find a file or symbol. Several words narrow down a path, for example `sched core`.
 - Click a line number to link to the line. Shift+click another one to select a range.
+
+The theme follows the system unless you choose one with the button at the top right. If a file changed
+after the tags were made, a warning asks you to run `global -u`, because its links can be wrong.
 
 The server listens on 127.0.0.1 only and never writes to the source tree. It has no login, so other
 users of the same machine can read the tree through it.

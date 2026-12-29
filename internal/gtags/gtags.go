@@ -52,6 +52,7 @@ type Client struct {
 	bin    string
 	env    []string
 	runner *command.Runner
+	paths  pathList
 }
 
 // Open finds the tags that cover dir.

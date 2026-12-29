@@ -21,6 +21,7 @@ import (
 
 const (
 	pageSize      = 200
+	maxSuggest    = 30
 	maxChunk      = 1000
 	cacheBytes    = 128 << 20
 	largeFileSize = 2 << 20
@@ -66,6 +67,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/def", api(s.find(gtags.Definition)))
 	mux.HandleFunc("GET /api/ref", api(s.find(gtags.Reference)))
 	mux.HandleFunc("GET /api/sym", api(s.find(gtags.Symbol)))
+	mux.HandleFunc("GET /api/complete", api(s.complete))
+	mux.HandleFunc("GET /api/files", api(s.files))
 	return protect(mux)
 }
 
@@ -159,6 +162,8 @@ type fileView struct {
 	Large  bool   `json:"large,omitempty"`
 	Binary bool   `json:"binary,omitempty"`
 	Tagged bool   `json:"tagged,omitempty"`
+	// Stale means that the file changed after the tags were made.
+	Stale bool `json:"stale,omitempty"`
 }
 
 type fileKey struct {
@@ -176,7 +181,10 @@ func (s *Server) file(r *http.Request) (any, error) {
 		return nil, err
 	}
 	defer f.Close()
-	view := &fileView{Path: name}
+	version := s.tags.Version()
+	// Compare whole seconds, as "global -u" does. Otherwise the warning could
+	// stay after an update.
+	view := &fileView{Path: name, Stale: st.ModTime().Unix() > version.Unix()}
 	if view.Binary, err = source.IsBinary(f); err != nil || view.Binary {
 		return view, err
 	}
@@ -188,7 +196,7 @@ func (s *Server) file(r *http.Request) (any, error) {
 		view.Large, view.Lines, view.Tagged = true, x.Lines, true
 		return view, nil
 	}
-	key := fileKey{"html", name, st.ModTime(), st.Size(), s.tags.Version()}
+	key := fileKey{"html", name, st.ModTime(), st.Size(), version}
 	if v, ok := s.cache.get(key); ok {
 		return v, nil
 	}
@@ -265,6 +273,14 @@ func (s *Server) find(kind gtags.Kind) func(*http.Request) (any, error) {
 		}
 		return s.tags.Find(r.Context(), q)
 	}
+}
+
+func (s *Server) complete(r *http.Request) (any, error) {
+	return s.tags.Complete(r.Context(), r.FormValue("prefix"), maxSuggest)
+}
+
+func (s *Server) files(r *http.Request) (any, error) {
+	return s.tags.FindPaths(r.Context(), r.FormValue("q"), maxSuggest)
 }
 
 // Run serves on ln until ctx is cancelled.

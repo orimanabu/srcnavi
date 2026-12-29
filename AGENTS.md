@@ -15,7 +15,8 @@ srcnavi ~/devel/src/github.com/torvalds/linux    # then open http://127.0.0.1:80
 The design, measurements and roadmap are in `source-navigator-plan.md` (Japanese). Read it before
 making design decisions, and update it when a decision changes.
 
-Status: the MVP works (steps 1-4 of the implementation steps in the plan). Step 5 is next.
+Status: steps 1-5 of the implementation steps in the plan are done. The future extension (git blame,
+PR/MR and mailing list lookup) is not started.
 
 ## Layout
 

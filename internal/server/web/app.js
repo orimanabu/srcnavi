@@ -83,7 +83,7 @@ async function show() {
   if (at.path !== current.path || !at.path) {
     if (!at.path) {
       setFile({ path: '', lines: 0 });
-      note('Select a file on the left.');
+      note('Select a file on the left, or press / to find a file or symbol.');
       return;
     }
     $('status').textContent = 'Loading…';
@@ -129,13 +129,25 @@ function setFile(file) {
   current = file;
   $('path').textContent = file.path;
   document.title = file.path ? file.path.split('/').pop() + ' - srcnavi' : 'srcnavi';
-  $('status').textContent = file.path && !file.binary && !file.tagged ? 'Not in the tags: no links' : '';
+  $('status').textContent = '';
+  showNotice(file);
   if (file.binary) note('This is a binary file.');
   else if (file.large) showLarge(file);
   else if (file.lines) {
     fillLines($('code'), file.html);
   } else if (file.path) note('This file is empty.');
   if (file.path) revealInTree(file.path).catch(report);
+}
+
+function showNotice(file) {
+  let text = '';
+  if (file.path && !file.binary) {
+    if (!file.tagged) text = 'Not in the tags: no links';
+    else if (file.stale) text = 'Changed after the tags were made: run "global -u"';
+  }
+  $('notice').textContent = text;
+  $('notice').title = text;
+  $('notice').classList.toggle('warn', Boolean(file.stale && file.tagged));
 }
 
 // fillLines sets the real height of the last block, which can be shorter than
@@ -228,11 +240,14 @@ function selectLine(n, extend) {
 
 // Symbols
 
+let clickedLine = 0; // Line of the last clicked symbol, 0 for the finder.
+
 // follow handles a click on a symbol. The class of the link is d for a
 // definition, r for a name defined in the tree, s for one that is not, and u
 // when the server did not check.
 async function follow(name, type, line, wantRefs) {
   const from = { name, file: current.path, dir: '' };
+  clickedLine = line;
   if (type === 's') return openPanel(from, 'sym');
   if (type === 'd' || (wantRefs && type === 'r')) return openPanel(from, 'ref');
   const page = await startSearch(from, 'def');
@@ -269,7 +284,11 @@ async function openPanel(query, kind) {
 }
 
 function renderPanel(query, kind, page) {
-  $('panel').hidden = false;
+  if ($('panel').hidden) {
+    $('panel').hidden = false;
+    // The panel must not cover the symbol that opened it.
+    if (clickedLine && query.file === current.path && !lineInView(clickedLine)) scrollToLine(clickedLine);
+  }
   $('name').textContent = query.name;
   $('dir').value = query.dir;
   const kinds = kind === 'sym' ? ['sym'] : ['def', 'ref'];
@@ -354,6 +373,144 @@ $('grip').addEventListener('pointerdown', (ev) => {
   };
   $('grip').onlostpointercapture = () => { $('grip').onpointermove = null; };
 });
+
+// Finder. One box suggests files and symbols while typing.
+
+const FIND_DELAY = 120; // Milliseconds without typing before a request.
+let findTimer = 0;
+let findRequest = new AbortController();
+let findDone = Promise.resolve();
+
+$('query').addEventListener('input', () => {
+  clearTimeout(findTimer);
+  findRequest.abort();
+  findDone = new Promise((resolve) => {
+    findTimer = setTimeout(() => suggest($('query').value.trim()).then(resolve), FIND_DELAY);
+  });
+});
+
+async function suggest(text) {
+  findRequest.abort();
+  findRequest = new AbortController();
+  const { signal } = findRequest;
+  if (!text) return closeHits();
+  const isName = /^[\p{L}_][\p{L}\p{N}_]*$/u.test(text);
+  try {
+    const [names, files] = await Promise.all([
+      isName ? get('/api/complete', { prefix: text }, signal) : [],
+      get('/api/files', { q: text }, signal),
+    ]);
+    if (!signal.aborted) renderHits(names, files);
+  } catch (err) {
+    report(err);
+  }
+}
+
+function renderHits(names, files) {
+  const option = (kind, text, choose) => {
+    const e = el('div', { className: 'hit', id: 'hit' + count++, title: text, textContent: text, onclick: choose });
+    e.setAttribute('role', 'option');
+    e.dataset.kind = kind;
+    return e;
+  };
+  let count = 0;
+  const rows = [];
+  if (names.length) rows.push(el('h3', { textContent: 'Symbols' }));
+  for (const name of names) {
+    rows.push(option('symbol', name, () => { leaveFinder(); follow(name, 'r', 0, false); }));
+  }
+  if (files.length) rows.push(el('h3', { textContent: 'Files' }));
+  for (const file of files) {
+    rows.push(option('file', file, () => { leaveFinder(); go(urlOf(file)); }));
+  }
+  if (!count) rows.push(el('p', { textContent: 'No matches.' }));
+  $('hits').replaceChildren(...rows);
+  $('hits').hidden = false;
+  $('hits').scrollTop = 0;
+  $('query').setAttribute('aria-expanded', 'true');
+  selectHit(0);
+}
+
+const hits = () => [...$('hits').querySelectorAll('.hit')];
+
+function selectHit(n) {
+  const all = hits();
+  for (const e of all) e.removeAttribute('aria-selected');
+  $('query').removeAttribute('aria-activedescendant');
+  if (!all.length) return;
+  const e = all[(n + all.length) % all.length];
+  e.setAttribute('aria-selected', 'true');
+  $('query').setAttribute('aria-activedescendant', e.id);
+  e.scrollIntoView({ block: 'nearest' });
+}
+
+function closeHits() {
+  $('hits').hidden = true;
+  $('hits').replaceChildren();
+  $('query').setAttribute('aria-expanded', 'false');
+  $('query').removeAttribute('aria-activedescendant');
+}
+
+function leaveFinder() {
+  clearTimeout(findTimer);
+  findRequest.abort();
+  closeHits();
+  $('query').value = '';
+  $('code').focus({ preventScroll: true });
+}
+
+$('query').addEventListener('keydown', async (ev) => {
+  if (ev.isComposing) return;
+  const at = hits().findIndex((e) => e.hasAttribute('aria-selected'));
+  if (ev.key === 'ArrowDown') selectHit(at + 1);
+  else if (ev.key === 'ArrowUp') selectHit(at - 1);
+  else if (ev.key === 'Escape') leaveFinder();
+  else if (ev.key === 'Enter') {
+    // The list can be older than the text, so wait for the last request.
+    const text = $('query').value;
+    await findDone;
+    if ($('query').value !== text) return;
+    const chosen = $('hits').querySelector('[aria-selected]');
+    if (chosen) chosen.click();
+    return;
+  } else return;
+  ev.preventDefault();
+  ev.stopPropagation();
+});
+
+$('query').addEventListener('focus', () => {
+  if ($('query').value.trim() && $('hits').hidden) suggest($('query').value.trim());
+});
+document.addEventListener('pointerdown', (ev) => {
+  if (!ev.target.closest('#find')) closeHits();
+});
+
+addEventListener('keydown', (ev) => {
+  if (ev.key !== '/' || ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.closest('input')) return;
+  ev.preventDefault();
+  $('query').focus();
+  $('query').select();
+});
+
+// Theme. Without a choice, the page follows the system.
+
+const THEMES = ['auto', 'light', 'dark'];
+
+function setTheme(theme) {
+  if (theme === 'auto') {
+    delete document.documentElement.dataset.theme;
+    localStorage.removeItem('theme');
+  } else {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('theme', theme);
+  }
+  $('theme').textContent = 'Theme: ' + theme;
+}
+$('theme').onclick = () => {
+  const now = document.documentElement.dataset.theme || 'auto';
+  setTheme(THEMES[(THEMES.indexOf(now) + 1) % THEMES.length]);
+};
+setTheme(document.documentElement.dataset.theme || 'auto');
 
 // File tree. Each directory loads when it is opened for the first time.
 
