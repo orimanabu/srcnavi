@@ -70,6 +70,9 @@ func ParseRemote(remote string) (Repo, bool) {
 	return Repo{owner, name}, true
 }
 
+// URL returns the address of the web page of the repository.
+func (r Repo) URL() string { return webURL + r.String() }
+
 // Pull is a pull request.
 type Pull struct {
 	Repo   string `json:"repo"`

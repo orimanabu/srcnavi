@@ -227,6 +227,25 @@ func TestBlameAPI(t *testing.T) {
 	if len(b.Groups) != 1 || b.Groups[0].Commit.Summary != "second" {
 		t.Fatalf("%+v", b)
 	}
+	var v blameView
+	params := url.Values{"path": {"calls.c"}, "from": {"1"}, "to": {"1"}}
+	get(t, s, "/api/blame", params, 200, &v)
+	if v.Web != "" || v.Lookup {
+		t.Errorf("without a remote: %q %v", v.Web, v.Lookup)
+	}
+	cmd := exec.Command("git", "remote", "add", "origin", "git@github.com:o/r.git")
+	cmd.Dir = s.tags.Root()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	for _, hub := range []*forge.GitHub{nil, forge.NewGitHub(nil)} {
+		s.hub = hub
+		v = blameView{}
+		get(t, s, "/api/blame", params, 200, &v)
+		if v.Web != "https://github.com/o/r" || v.Lookup != (hub != nil) {
+			t.Errorf("with a GitHub remote: %q %v", v.Web, v.Lookup)
+		}
+	}
 	o := b.Groups[0].Origin
 	var msg map[string]string
 	get(t, s, "/api/commit", url.Values{"file": {"calls.c"}, "id": {o.Commit}}, 200, &msg)

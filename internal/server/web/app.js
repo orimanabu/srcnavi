@@ -390,13 +390,22 @@ function renderBlame(file, result, previous) {
   for (const group of result.groups) box.append(blameGroup(file, result, group, again));
 }
 
+// commitID shows a short commit ID, as a link when the repository is on GitHub.
+function commitID(result, commit) {
+  const id = el('code', { textContent: commit.id.slice(0, 12), title: commit.id });
+  if (!result.web) return id;
+  return el('a', {
+    href: `${result.web}/commit/${commit.id}`, target: '_blank', rel: 'noopener noreferrer', title: 'Open this commit on GitHub',
+  }, id);
+}
+
 function blameGroup(file, result, { commit, line, text, origin }, again) {
   const head = el('div', { className: 'commit' });
   if (commit.uncommitted) {
     head.append(el('strong', { textContent: 'Not committed yet' }));
   } else {
     head.append(
-      el('code', { textContent: commit.id.slice(0, 12), title: commit.id }),
+      commitID(result, commit),
       el('span', { textContent: commit.date }),
       el('span', { textContent: commit.author }),
       el('strong', { textContent: commit.summary, title: commit.summary }),
@@ -425,7 +434,7 @@ function blameGroup(file, result, { commit, line, text, origin }, again) {
       toggle.setAttribute('aria-expanded', String(!body.hidden));
     };
     head.append(toggle);
-    if (result.github) head.append(pullButton(file, commit, head));
+    if (result.lookup) head.append(pullButton(file, commit, head));
   }
   if (origin.parent) {
     head.append(el('button', {

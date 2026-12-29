@@ -324,10 +324,13 @@ func (s *Server) checkFile(name string) error {
 	return f.Close()
 }
 
-// blameView adds to a blame whether its commits can be looked up on GitHub.
+// blameView adds to a blame what the browser needs to offer GitHub links.
 type blameView struct {
 	*git.Blame
-	GitHub bool `json:"github,omitempty"`
+	// Web is the GitHub page of the repository, if it has one.
+	Web string `json:"web,omitempty"`
+	// Lookup tells whether pull requests can be looked up.
+	Lookup bool `json:"lookup,omitempty"`
 }
 
 func (s *Server) withForge(r *http.Request, file string, b *git.Blame, err error) (any, error) {
@@ -335,7 +338,14 @@ func (s *Server) withForge(r *http.Request, file string, b *git.Blame, err error
 		return nil, err
 	}
 	repos, err := s.hubRepos(r, file)
-	return blameView{b, len(repos) > 0}, err
+	if err != nil {
+		return nil, err
+	}
+	view := blameView{Blame: b}
+	if len(repos) > 0 {
+		view.Web, view.Lookup = repos[0].URL(), s.hub != nil
+	}
+	return view, nil
 }
 
 // maxRepos limits how many repositories one lookup asks about.
@@ -343,9 +353,6 @@ const maxRepos = 3
 
 // hubRepos returns the GitHub repositories among the remotes of a file.
 func (s *Server) hubRepos(r *http.Request, file string) ([]forge.Repo, error) {
-	if s.hub == nil {
-		return nil, nil
-	}
 	remotes, err := s.git.Remotes(r.Context(), file)
 	if err != nil {
 		return nil, err

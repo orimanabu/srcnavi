@@ -25,6 +25,7 @@ Flags: `-port` changes the port (0 picks a free one), and `-global` sets the pat
 - Click a definition, or Shift+click any symbol, to list its references.
 - With lines selected, press `b` or the Blame button to list the commits that last changed them.
   "Blame before this" follows the lines past a commit, which helps when it only changed formatting.
+  If the repository has a GitHub remote, the commit ID links to the commit on GitHub.
 - Press `/` to find a file or symbol. Several words narrow down a path, for example `sched core`.
 - Click a line number to link to the line. Shift+click another one to select a range.
 
