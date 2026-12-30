@@ -461,18 +461,25 @@ func TestLookups(t *testing.T) {
 		"GitHub": {
 			"git@github.com:o/r.git", "Find PR", files{
 				"https://api.github.com/repos/o/r/commits/": `[{"number":7,"title":"Fix <f>","state":"closed","html_url":"https://github.com/o/r/pull/7","created_at":"2026-03-01T00:00:00Z","merged_at":"2026-03-05T00:00:00Z","user":{"login":"ann"}}]`,
-			}, "https://github.com/o/r/commit/", "o/r#7 Fix <f> merged 2026-03-05 by ann https://github.com/o/r/pull/7",
+			}, "https://github.com/o/r/commit/", "PR o/r#7 Fix <f> merged 2026-03-05 by ann https://github.com/o/r/pull/7",
 		},
 		"GitLab": {
 			"ssh://git@ssh.gitlab.example.com/me/r.git", "Find MR", files{
 				"https://gitlab.example.com/api/v4/projects/g%2Fr/repository/commits/": `[{"iid":3,"title":"Fix f","state":"merged","web_url":"https://gitlab.example.com/g/r/-/merge_requests/3","created_at":"2026-03-01T00:00:00Z","merged_at":"2026-03-05T00:00:00Z","author":{"username":"ann"}}]`,
 				"https://gitlab.example.com/api/v4/projects/me%2Fr":                    `{"forked_from_project":{"path_with_namespace":"g/r"}}`,
-			}, "https://gitlab.example.com/me/r/-/commit/", "g/r!3 Fix f merged 2026-03-05 by ann https://gitlab.example.com/g/r/-/merge_requests/3",
+			}, "https://gitlab.example.com/me/r/-/commit/", "MR g/r!3 Fix f merged 2026-03-05 by ann https://gitlab.example.com/g/r/-/merge_requests/3",
 		},
 		"kernel": {
 			"https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git", "Find mail", files{
 				"https://lore.kernel.org/all/?q=dt%3A": `<feed xmlns="http://www.w3.org/2005/Atom"><entry><author><name>Ann</name><email>ann@example.com</email></author><title>[PATCH] Indent f</title><updated>2026-03-04T12:00:00Z</updated><link href="https://lore.kernel.org/all/1@x/"/></entry></feed>`,
-			}, "", "Mail [PATCH] Indent f 2026-03-04 Ann (same subject, author, date) https://lore.kernel.org/all/1@x/",
+			}, "", "LKML [PATCH] Indent f 2026-03-04 Ann (same subject, author, date) https://lore.kernel.org/all/1@x/",
+		},
+		"candidate": {
+			"https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git", "Find mail", files{
+				"https://lore.kernel.org/all/?q=dt%3A":      `<feed xmlns="http://www.w3.org/2005/Atom"><entry><author><name>Ann</name><email>ann@example.com</email></author><title>[PATCH] Other</title><updated>2026-03-04T12:00:00Z</updated><link href="https://lore.kernel.org/all/2@x/"/></entry></feed>`,
+				"https://lore.kernel.org/all/?q=s%3A":       `<feed xmlns="http://www.w3.org/2005/Atom"></feed>`,
+				"https://lore.kernel.org/all/?q=patchid%3A": `<feed xmlns="http://www.w3.org/2005/Atom"></feed>`,
+			}, "", "LKML Candidate [PATCH] Other 2026-03-04 Ann (same author, date) https://lore.kernel.org/all/2@x/",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -507,6 +514,10 @@ func TestLookups(t *testing.T) {
 			p.check(`[...document.querySelectorAll('.found a')].map((a) => a.textContent.replace(/\s+/g, ' ') + ' ' + a.href).join('\n')`, tc.found)
 			p.check(`[...document.querySelectorAll('.found a, .commit a')].every((a) => a.target === '_blank' && a.rel.includes('noopener'))`, true)
 			p.check(button(tc.button)+` === undefined`, true)
+			p.check(`document.querySelector('.found a').classList.contains('unsure')`, name == "candidate")
+			// The result stands out from the source lines around it.
+			p.check(`getComputedStyle(document.querySelector('.found a')).backgroundColor !== getComputedStyle(document.body).backgroundColor`, true)
+			p.check(`(() => { const r = document.querySelector('.found').getBoundingClientRect(), b = document.getElementById('results').getBoundingClientRect(); return r.top >= b.top - 1 && r.bottom <= b.bottom + 1; })()`, true)
 		})
 	}
 	t.Run("offline", func(t *testing.T) {

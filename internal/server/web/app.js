@@ -467,6 +467,7 @@ function blameGroup(file, result, { commit, line, text, origin }, again) {
 const LOOKUPS = {
   pulls: {
     api: 'pulls',
+    badge: 'PR',
     label: 'Find PR',
     title: 'Send this commit ID to GitHub to find its pull request',
     rows: ({ pulls }) => pulls.map((p) => ({
@@ -476,10 +477,11 @@ const LOOKUPS = {
   },
   mails: {
     api: 'mails',
+    badge: 'LKML',
     label: 'Find mail',
     title: 'Search lore.kernel.org for the date, subject and content of this commit',
     rows: ({ mails }) => mails.map((m) => ({
-      url: m.url, name: m.sure ? 'Mail' : 'Candidate', text: m.subject, note: `${m.date} ${m.from} (${m.why})`,
+      url: m.url, name: m.sure ? '' : 'Candidate', unsure: !m.sure, text: m.subject, note: `${m.date} ${m.from} (${m.why})`,
     })),
     none: () => 'No mail found on lore.kernel.org.',
   },
@@ -487,6 +489,7 @@ const LOOKUPS = {
 
 LOOKUPS.merges = {
   ...LOOKUPS.pulls,
+  badge: 'MR',
   label: 'Find MR',
   title: 'Send this commit ID to GitLab to find its merge request',
   none: ({ repos }) => `No merge request with this commit was found in ${repos.join(', ')}, or in the project it was forked from, if any.`,
@@ -494,7 +497,7 @@ LOOKUPS.merges = {
 
 // lookupButton asks another site, through the server, about a commit.
 function lookupButton(kind, file, commit, head) {
-  const { api, label, title, rows, none } = LOOKUPS[kind];
+  const { api, badge, label, title, rows, none } = LOOKUPS[kind];
   const button = el('button', { textContent: label, title });
   button.onclick = async () => {
     button.disabled = true;
@@ -502,14 +505,15 @@ function lookupButton(kind, file, commit, head) {
     try {
       const found = await get('/api/' + api, { file, id: commit.id }, undefined, 'POST');
       const box = el('div', { className: 'found' });
-      for (const { url, name, text, note } of rows(found)) {
+      for (const { url, name, text, note, unsure } of rows(found)) {
         if (!url.startsWith('https://')) continue;
-        box.append(el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' },
-          el('strong', { textContent: name }), ` ${text} `, el('span', { textContent: note })));
+        box.append(el('a', { className: unsure ? 'unsure' : '', href: url, target: '_blank', rel: 'noopener noreferrer' },
+          el('b', { textContent: badge }), ' ', ...(name ? [el('strong', { textContent: name }), ' '] : []), `${text} `, el('span', { textContent: note })));
       }
       if (!box.children.length) box.append(el('p', { textContent: none(found) }));
       head.after(box);
       button.remove();
+      box.scrollIntoView({ block: 'nearest' });
     } catch (err) {
       report(err);
       button.disabled = false;
