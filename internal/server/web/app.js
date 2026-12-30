@@ -6,6 +6,8 @@ const PART = 500; // Lines in one request for a large file.
 
 const TABS = { def: 'Definitions', ref: 'References', sym: 'Occurrences' };
 
+// What the tags can do, from /api/info.
+let info = { references: true, update: '', noNames: '' };
 let current = { path: '', lines: 0, large: false };
 let fileRequest = new AbortController();
 let search = null;
@@ -143,13 +145,8 @@ function showNotice(file) {
   let text = '';
   if (file.path && !file.binary) {
     if (!file.tagged) text = 'Not in the tags: no links';
-    else if (file.stale) {
-      // Without the label, global would skip the files of other parsers.
-      const label = file.label ? ` --gtagslabel=${file.label}` : '';
-      text = `Changed after the tags were made: run "global -u${label}"`;
-    } else if (file.noNames && !file.label) {
-      text = 'No symbols found. If gtags ran with a label, start srcnavi with -gtagslabel';
-    }
+    else if (file.stale) text = `Changed after the tags were made: ${info.update}`;
+    else if (file.noNames && info.noNames) text = info.noNames;
   }
   $('notice').textContent = text;
   $('notice').title = text;
@@ -257,14 +254,16 @@ let clickedLine = 0; // Line that the panel belongs to, 0 for the finder.
 async function follow(name, type, line, wantRefs) {
   const from = { name, file: current.path, dir: '' };
   clickedLine = line;
+  // Without references, the other definitions are all there is to show.
+  const list = info.references ? 'ref' : 'def';
   if (type === 's') return openPanel(from, 'sym');
-  if (type === 'd' || (wantRefs && type === 'r')) return openPanel(from, 'ref');
+  if (type === 'd' || (wantRefs && type === 'r')) return openPanel(from, list);
   const page = await startSearch(from, 'def');
   if (!page) return;
   const [first] = page.results;
-  if (!first) return openPanel(from, 'sym');
+  if (!first) return info.references ? openPanel(from, 'sym') : renderPanel(from, 'def', page);
   const here = page.results.some((r) => r.path === from.file && r.line === line);
-  if (wantRefs || here) return openPanel(from, 'ref');
+  if (wantRefs || here) return openPanel(from, list);
   if (page.results.length === 1) {
     if (!$('panel').hidden) renderPanel(from, 'def', page);
     return go(urlOf(first.path, first.line), line);
@@ -313,7 +312,7 @@ function renderPanel(query, kind, page) {
   const box = showPanel(query.name, query.file);
   $('dir').hidden = false;
   $('dir').value = query.dir;
-  const kinds = kind === 'sym' ? ['sym'] : ['def', 'ref'];
+  const kinds = kind === 'sym' ? ['sym'] : info.references ? ['def', 'ref'] : ['def'];
   $('tabs').replaceChildren(...kinds.map((k) => {
     const b = el('button', { textContent: TABS[k], onclick: () => openPanel(query, k) });
     b.setAttribute('role', 'tab');
@@ -752,8 +751,8 @@ const rootList = el('ul');
 $('tree').append(rootList);
 const treeReady = fillDir(rootList, '');
 treeReady.catch(report);
-get('/api/info', {}).then(({ name, root }) => {
-  $('home').textContent = name;
-  $('home').title = root;
-}).catch(report);
-show();
+get('/api/info', {}).then((answer) => {
+  info = answer;
+  $('home').textContent = info.name;
+  $('home').title = info.root;
+}).catch(report).finally(show);

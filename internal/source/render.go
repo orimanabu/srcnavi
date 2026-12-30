@@ -9,7 +9,7 @@ import (
 
 	"github.com/alecthomas/chroma/v2"
 
-	"github.com/orimanabu/srcnavi/internal/gtags"
+	"github.com/orimanabu/srcnavi/internal/tagger"
 )
 
 const (
@@ -25,9 +25,14 @@ var identRE = regexp.MustCompile(`[\p{L}_][\p{L}\p{N}_]*`)
 
 // Render returns the lines as highlighted HTML. Identifiers found in tags
 // become links; their class says what a click does.
-func Render(name string, lines []string, tags *gtags.FileTags) string {
-	r := &renderer{link: tagLinker(tags)}
+func Render(name string, lines []string, tags *tagger.FileTags) string {
 	lexer := lexerFor(name)
+	guessed := tags != nil && tags.Guessed
+	if guessed && isProse(lexer) {
+		// Ordinary words would become links to anything of the same name.
+		tags = &tagger.FileTags{Defs: tags.Defs, Guessed: true}
+	}
+	r := &renderer{link: tagLinker(tags)}
 	long := slices.ContainsFunc(lines, func(l string) bool { return len(l) > maxHighlightLine })
 	if lexer == nil || long {
 		r.plain(lines, 1)
@@ -44,6 +49,9 @@ func Render(name string, lines []string, tags *gtags.FileTags) string {
 	r.open()
 	for tok := it(); tok != chroma.EOF; tok = it() {
 		class, linkable := classify(tok.Type)
+		if guessed && class == "kw" {
+			linkable = false // Some tree has a macro for any keyword.
+		}
 		for i, part := range strings.Split(tok.Value, "\n") {
 			if i > 0 {
 				r.newline()
@@ -68,7 +76,7 @@ func RenderPlain(lines []string, from int) string {
 	return r.b.String()
 }
 
-func tagLinker(t *gtags.FileTags) func(string, int) string {
+func tagLinker(t *tagger.FileTags) func(string, int) string {
 	if t == nil {
 		return func(string, int) string { return "" }
 	}

@@ -22,6 +22,18 @@ func lexerFor(name string) chroma.Lexer {
 	return lexers.Match(base)
 }
 
+// isProse tells whether a file is text for people, or of an unknown kind.
+func isProse(l chroma.Lexer) bool {
+	if l == nil {
+		return true
+	}
+	switch l.Config().Name {
+	case "markdown", "reStructuredText", "plaintext", "Org Mode", "TeX":
+		return true
+	}
+	return false
+}
+
 // assembly is for the GNU assembler with the C preprocessor, on any processor.
 // The lexers in chroma do not fit: ArmAsm does not know C comments, and GAS
 // takes everything after one of "#@;!|" for a comment, which hides macros and

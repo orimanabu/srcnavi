@@ -4,11 +4,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orimanabu/srcnavi/internal/gtags"
+	"github.com/orimanabu/srcnavi/internal/tagger"
 )
 
 func TestAssembly(t *testing.T) {
-	tags := &gtags.FileTags{Syms: map[string]bool{"SYM": true}}
+	tags := &tagger.FileTags{Syms: map[string]bool{"SYM": true}}
 	link := `<a class="s">SYM</a>`
 	for src, want := range map[string]string{
 		"/* a\n * SYM */":              `<span class="kc"> * SYM */</span>`,

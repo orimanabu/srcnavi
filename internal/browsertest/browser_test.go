@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/orimanabu/srcnavi/internal/ctags"
 )
 
 // JavaScript helpers for the tests.
@@ -324,6 +326,56 @@ func TestLabel(t *testing.T) {
 	must(t, os.Chtimes(filepath.Join(tr.dir, "use.zz"), later, later))
 	p.open("/src/use.zz")
 	p.wait(text("#notice") + `.includes('"global -u --gtagslabel=extra"')`)
+}
+
+func TestCtags(t *testing.T) {
+	t.Parallel()
+	tr := newTree(t, files{
+		"main.c":  "#include \"lib.h\"\nint main(void)\n{\n\treturn twice() + once();\n}\n",
+		"lib.c":   lines(99) + "int once(void) { return 1; }\n",
+		"x/dup.c": "int twice(void) { return 2; }\n",
+		"y/dup.c": "int twice(void) { return 2; }\n",
+		"note.md": "Call once or twice.\n",
+		"tags": "!_TAG_FILE_SORTED\t1\t//\n" +
+			"main\tmain.c\t/^int main(void)$/;\"\tf\n" +
+			"once\tlib.c\t/^int once(void) { return 1; }$/;\"\tf\n" +
+			"return\tlib.c\t1;\"\td\n" + // Some trees do this.
+			"twice\tx/dup.c\t/^int twice(void) { return 2; }$/;\"\tf\n" +
+			"twice\ty/dup.c\t/^int twice(void) { return 2; }$/;\"\tf\n",
+	})
+	tags, err := ctags.Open(tr.dir)
+	must(t, err)
+	p := newPage(t, tr.startWith(tags, nil), "/src/main.c")
+	p.wait(symbol(4, "once") + ` !== undefined`)
+	p.check(`[...document.querySelectorAll('.l a')].map((e) => e.textContent).join(' ')`, "main twice once")
+
+	p.click(symbol(4, "once"), 0)
+	p.wait(address + ` === '/src/lib.c#L100'`)
+	p.wait(visible(100))
+
+	p.open("/src/main.c")
+	p.click(symbol(4, "twice"), 0)
+	p.wait(results + ` === 'x/dup.c 1 y/dup.c 1'`)
+	p.check(text("#tabs"), "Definitions")
+
+	// There are no references, so the definitions are shown instead.
+	p.click(symbol(2, "main"), 0)
+	p.wait(results + ` === 'main.c 2'`)
+	p.check(text("#tabs"), "Definitions")
+	p.click(symbol(4, "once"), shift)
+	p.wait(results + ` === 'lib.c 100'`)
+	p.check(address, "/src/main.c")
+
+	p.press("/")
+	p.enter("onc")
+	p.wait(`[...document.querySelectorAll('.hit')].map((e) => e.textContent).join() === 'once'`)
+	p.press("Escape")
+
+	later := time.Now().Add(time.Hour)
+	must(t, os.Chtimes(filepath.Join(tr.dir, "note.md"), later, later))
+	p.open("/src/note.md")
+	p.wait(text("#notice") + `.includes('run "ctags" again')`)
+	p.check(`document.querySelectorAll('.l a').length`, 0)
 }
 
 func TestTextIsNotMarkup(t *testing.T) {

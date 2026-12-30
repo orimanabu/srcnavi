@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/orimanabu/srcnavi/internal/gtags"
+	"github.com/orimanabu/srcnavi/internal/tagger"
 )
 
 func TestTreeStaysInsideRoot(t *testing.T) {
@@ -94,7 +94,7 @@ func TestLineIndex(t *testing.T) {
 
 func TestRender(t *testing.T) {
 	src := "/* foo <b>\n * foo */\n#define MAX(x) foo(x)\nint foo(int a)\n{\n\treturn bar(\"foo\") + a < 10UL;\n}\n"
-	tags := &gtags.FileTags{
+	tags := &tagger.FileTags{
 		Defs: map[string][]int{"foo": {4}, "MAX": {3}},
 		Refs: map[string]bool{"bar": true},
 		Syms: map[string]bool{"a": true, "UL": true},
