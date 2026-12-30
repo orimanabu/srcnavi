@@ -200,6 +200,11 @@ type fileView struct {
 	Tagged bool   `json:"tagged,omitempty"`
 	// Stale means that the file changed after the tags were made.
 	Stale bool `json:"stale,omitempty"`
+	// NoNames means that the file is in the tags, but global finds no names
+	// in it.
+	NoNames bool `json:"noNames,omitempty"`
+	// Label is the configuration label of GNU Global in use, if any.
+	Label string `json:"label,omitempty"`
 }
 
 type fileKey struct {
@@ -220,7 +225,7 @@ func (s *Server) file(r *http.Request) (any, error) {
 	version := s.tags.Version()
 	// Compare whole seconds, as "global -u" does. Otherwise the warning could
 	// stay after an update.
-	view := &fileView{Path: name, Stale: st.ModTime().Unix() > version.Unix()}
+	view := &fileView{Path: name, Label: s.tags.Label(), Stale: st.ModTime().Unix() > version.Unix()}
 	if view.Binary, err = source.IsBinary(f); err != nil || view.Binary {
 		return view, err
 	}
@@ -250,6 +255,7 @@ func (s *Server) file(r *http.Request) (any, error) {
 	}
 	lines := source.SplitLines(text)
 	view.Lines, view.Tagged = len(lines), tags != nil
+	view.NoNames = tags != nil && tags.Empty() && len(lines) > 0
 	view.HTML = source.Render(name, lines, tags)
 	if err == nil {
 		s.cache.add(key, view, len(view.HTML)+256)

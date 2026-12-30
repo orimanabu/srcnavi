@@ -69,7 +69,7 @@ func newTree(t *testing.T, files map[string]string) *Client {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("gtags: %v: %s", err, out)
 	}
-	c, err := Open(context.Background(), command.NewRunner(2), "global", dir)
+	c, err := Open(context.Background(), command.NewRunner(2), "global", dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,8 +168,39 @@ func TestFile(t *testing.T) {
 	}
 }
 
+// labelConfig has a label that also reads files ending in .zz as C.
+const labelConfig = "default:\\\n\t:langmap=c\\:.c.h:\nextra:\\\n\t:langmap=c\\:.c.h.zz:\n"
+
+func TestLabel(t *testing.T) {
+	t.Setenv("GTAGSLABEL", "extra") // For gtags.
+	root := newTree(t, map[string]string{"gtags.conf": labelConfig, "a.zz": "int zz(void)\n{\n\treturn 0;\n}\n"}).Root()
+	for _, tc := range []struct{ env, label, used string }{
+		{"", "", ""}, {"", "extra", "extra"}, {"extra", "", "extra"}, {"default", "extra", "extra"},
+	} {
+		t.Setenv("GTAGSLABEL", tc.env)
+		if tc.env == "" {
+			os.Unsetenv("GTAGSLABEL")
+		}
+		c, err := Open(context.Background(), command.NewRunner(2), "global", root, tc.label)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tags, err := c.File(context.Background(), "a.zz")
+		if err != nil || tags == nil {
+			t.Fatalf("%+v: %v, %v", tc, tags, err)
+		}
+		if c.Label() != tc.used || tags.Empty() != (tc.used == "") {
+			t.Errorf("%+v: label %q, tags %+v", tc, c.Label(), tags)
+		}
+	}
+	_, err := Open(context.Background(), command.NewRunner(2), "global", root, "nope")
+	if err == nil || !strings.Contains(err.Error(), "label 'nope' not found") || strings.Contains(err.Error(), "run gtags") {
+		t.Errorf("unknown label: %v", err)
+	}
+}
+
 func TestOpenWithoutTags(t *testing.T) {
-	if _, err := Open(context.Background(), command.NewRunner(1), "global", t.TempDir()); err == nil {
+	if _, err := Open(context.Background(), command.NewRunner(1), "global", t.TempDir(), ""); err == nil {
 		t.Error("no error for a tree without tags")
 	}
 }

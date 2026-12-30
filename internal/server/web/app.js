@@ -143,7 +143,13 @@ function showNotice(file) {
   let text = '';
   if (file.path && !file.binary) {
     if (!file.tagged) text = 'Not in the tags: no links';
-    else if (file.stale) text = 'Changed after the tags were made: run "global -u"';
+    else if (file.stale) {
+      // Without the label, global would skip the files of other parsers.
+      const label = file.label ? ` --gtagslabel=${file.label}` : '';
+      text = `Changed after the tags were made: run "global -u${label}"`;
+    } else if (file.noNames && !file.label) {
+      text = 'No symbols found. If gtags ran with a label, start srcnavi with -gtagslabel';
+    }
   }
   $('notice').textContent = text;
   $('notice').title = text;

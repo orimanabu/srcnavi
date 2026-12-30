@@ -303,6 +303,29 @@ func TestNotices(t *testing.T) {
 	p.wait(text("#code") + `.startsWith('none.c: ')`)
 }
 
+func TestLabel(t *testing.T) {
+	t.Parallel()
+	tr := newTree(t, files{
+		// The label "extra" also reads files ending in .zz as C.
+		"gtags.conf": "default:\\\n\t:langmap=c\\:.c.h:\nextra:\\\n\t:langmap=c\\:.c.h.zz:\n",
+		"a.zz":       "int zz(void)\n{\n\treturn 0;\n}\n",
+		"use.zz":     "int use(void)\n{\n\treturn zz();\n}\n",
+	})
+	tr.run("gtags", "--gtagslabel=extra")
+	p := newPage(t, tr.start(nil, ""), "/src/use.zz")
+	p.wait(text("#notice") + `.includes('-gtagslabel')`)
+	p.check(`document.querySelectorAll('.l a').length`, 0)
+
+	p = newPage(t, tr.start(nil, "extra"), "/src/use.zz")
+	p.click(symbol(3, "zz"), 0)
+	p.wait(address + ` === '/src/a.zz#L1'`)
+	p.check(text("#notice"), "")
+	later := time.Now().Add(time.Hour)
+	must(t, os.Chtimes(filepath.Join(tr.dir, "use.zz"), later, later))
+	p.open("/src/use.zz")
+	p.wait(text("#notice") + `.includes('"global -u --gtagslabel=extra"')`)
+}
+
 func TestTextIsNotMarkup(t *testing.T) {
 	t.Parallel()
 	const evil = `<img src=x onerror=document.title='owned'>`

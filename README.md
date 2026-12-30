@@ -30,6 +30,17 @@ In a Linux kernel tree the button is "Find mail" instead. It opens the mail that
 commit. Results that do not match exactly are shown as candidates. `-lore` offers this in every
 repository, for other projects with archives there.
 
+For languages that GNU Global does not read itself, such as Rust, give srcnavi the same label as `gtags`.
+Otherwise files in these languages have no links. `global -u` needs the label as well.
+
+```
+gtags --gtagslabel=pygments
+srcnavi -gtagslabel pygments
+global -u --gtagslabel=pygments      # after changes
+```
+
+`GTAGSLABEL=pygments` in the environment works for all three.
+
 Flags: `-port` changes the port (0 picks a free one), and `-global` sets the path of `global`.
 
 - Click a symbol to go to its definition. If there are several, choose from the list.

@@ -67,6 +67,9 @@ of `kernel/sched/core.c` within 1 s.
   in the tags, so it returns nothing for a name that is defined anywhere in the tree.
 - `global -f`, `-fr` and `-fs` list the definitions, references and other symbols in one file. Use
   them to decide which identifiers become links.
+- `global -f` parses the file again instead of reading the tags. It needs the label that `gtags` ran with,
+  as in `--gtagslabel=pygments`. Without it, files of other parsers silently have no names, and `global -u`
+  silently skips them. The tags do not record the label.
 - Patterns are regular expressions, and `--literal` did not prevent this with `-d` in GNU Global 6.7.
   Accept only names that have the form of an identifier.
 - Results are only as accurate as the tags. Symbols with the same name are not distinguished, and

@@ -116,8 +116,14 @@ func (tr *tree) commit(message string) {
 func (tr *tree) serve(network http.RoundTripper) string {
 	tr.t.Helper()
 	tr.run("gtags")
+	return tr.start(network, "")
+}
+
+// start starts the server with the tags that are there.
+func (tr *tree) start(network http.RoundTripper, label string) string {
+	tr.t.Helper()
 	runner := command.NewRunner(4)
-	tags, err := gtags.Open(context.Background(), runner, "global", tr.dir)
+	tags, err := gtags.Open(context.Background(), runner, "global", tr.dir, label)
 	must(tr.t, err)
 	var online *server.Online
 	if network != nil {

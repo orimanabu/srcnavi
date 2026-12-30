@@ -49,7 +49,7 @@ func newServer(t *testing.T) *Server {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("gtags: %v: %s", err, out)
 	}
-	tags, err := gtags.Open(context.Background(), command.NewRunner(2), "global", dir)
+	tags, err := gtags.Open(context.Background(), command.NewRunner(2), "global", dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}

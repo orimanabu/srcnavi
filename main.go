@@ -27,6 +27,7 @@ const maxCommands = 4
 func main() {
 	port := flag.Int("port", 8080, "port to listen on at 127.0.0.1; 0 picks a free one")
 	global := flag.String("global", "global", "path of the GNU Global command")
+	label := flag.String("gtagslabel", "", "configuration label that gtags ran with, such as pygments (default $GTAGSLABEL)")
 	online := flag.Bool("online", false, "allow looking up commits on GitHub, GitLab and lore.kernel.org when asked to")
 	always := flag.Bool("lore", false, "with -online, look for mails in every repository, not only in the Linux kernel")
 	gitlab := flag.String("gitlab", "", "comma-separated GitLab servers whose names do not start with \"gitlab\"")
@@ -44,17 +45,17 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if err := run(dir, *global, *port, *online, *always, *gitlab); err != nil {
+	if err := run(dir, *global, *label, *port, *online, *always, *gitlab); err != nil {
 		fmt.Fprintln(os.Stderr, "srcnavi:", err)
 		os.Exit(1)
 	}
 }
 
-func run(dir, global string, port int, online, alwaysLore bool, gitlab string) error {
+func run(dir, global, label string, port int, online, alwaysLore bool, gitlab string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	runner := command.NewRunner(maxCommands)
-	tags, err := gtags.Open(ctx, runner, global, dir)
+	tags, err := gtags.Open(ctx, runner, global, dir, label)
 	if err != nil {
 		return err
 	}

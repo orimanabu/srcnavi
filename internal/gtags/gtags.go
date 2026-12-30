@@ -50,13 +50,16 @@ type Client struct {
 	root   string
 	dbpath string
 	bin    string
+	label  string
 	env    []string
 	runner *command.Runner
 	paths  pathList
 }
 
-// Open finds the tags that cover dir.
-func Open(ctx context.Context, runner *command.Runner, bin, dir string) (*Client, error) {
+// Open finds the tags that cover dir. The label chooses the parser in the
+// configuration of GNU Global, and has to be the one that gtags ran with. If it
+// is empty, GTAGSLABEL applies.
+func Open(ctx context.Context, runner *command.Runner, bin, dir, label string) (*Client, error) {
 	bin, err := exec.LookPath(bin)
 	if err != nil {
 		return nil, fmt.Errorf("GNU Global is required: %w", err)
@@ -64,7 +67,11 @@ func Open(ctx context.Context, runner *command.Runner, bin, dir string) (*Client
 	if bin, err = filepath.Abs(bin); err != nil {
 		return nil, err
 	}
-	c := &Client{bin: bin, runner: runner, env: cleanEnv(os.Environ())}
+	c := &Client{bin: bin, runner: runner, env: cleanEnv(os.Environ()), label: os.Getenv("GTAGSLABEL")}
+	if label != "" {
+		// The last value of a variable counts.
+		c.label, c.env = label, append(c.env, "GTAGSLABEL="+label)
+	}
 	ask := func(flag string) (string, error) {
 		var out string
 		err := runner.Lines(ctx, command.Cmd{Dir: dir, Env: c.env, Name: bin, Args: []string{flag}}, func(l []byte) bool {
@@ -77,6 +84,10 @@ func Open(ctx context.Context, runner *command.Runner, bin, dir string) (*Client
 		return out, err
 	}
 	if c.root, err = ask("-pr"); err != nil {
+		var exit *command.ExitError
+		if errors.As(err, &exit) && strings.Contains(exit.Stderr, "label '") {
+			return nil, err
+		}
 		return nil, fmt.Errorf("no tags found for %s (run gtags there first): %w", dir, err)
 	}
 	if c.dbpath, err = ask("-p"); err != nil {
@@ -101,6 +112,9 @@ func cleanEnv(env []string) []string {
 
 // Root returns the root directory of the source tree.
 func (c *Client) Root() string { return c.root }
+
+// Label returns the configuration label in use, or an empty string.
+func (c *Client) Label() string { return c.label }
 
 // Version returns a value that changes when the tags are updated.
 func (c *Client) Version() time.Time {
@@ -128,7 +142,11 @@ type FileTags struct {
 	Syms map[string]bool
 }
 
-// File lists the names in one file. A file that is not in the tags gives nil.
+// Empty tells whether there are no names at all.
+func (t *FileTags) Empty() bool { return len(t.Defs)+len(t.Refs)+len(t.Syms) == 0 }
+
+// File lists the names in one file. For this, global parses the file again,
+// so without the right label it finds nothing, and reports no error. A file that is not in the tags gives nil.
 func (c *Client) File(ctx context.Context, file string) (*FileTags, error) {
 	t := &FileTags{Defs: map[string][]int{}, Refs: map[string]bool{}, Syms: map[string]bool{}}
 	for _, kind := range []Kind{Definition, Reference, Symbol} {
