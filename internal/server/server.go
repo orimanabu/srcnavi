@@ -19,9 +19,9 @@ import (
 
 	"github.com/orimanabu/srcnavi/internal/forge"
 	"github.com/orimanabu/srcnavi/internal/git"
-	"github.com/orimanabu/srcnavi/internal/gtags"
 	"github.com/orimanabu/srcnavi/internal/lore"
 	"github.com/orimanabu/srcnavi/internal/source"
+	"github.com/orimanabu/srcnavi/internal/tagger"
 )
 
 const (
@@ -37,7 +37,7 @@ var web embed.FS
 
 // Server serves one source tree.
 type Server struct {
-	tags   *gtags.Client
+	tags   tagger.Backend
 	git    *git.Client
 	net    *Online // Nil unless the user allowed network access.
 	gitlab []string
@@ -57,7 +57,7 @@ type Online struct {
 // New returns a server for the tree that tags covers. When online is nil it
 // never uses the network.
 // The hosts in gitlab are GitLab servers whose name does not show it.
-func New(tags *gtags.Client, history *git.Client, online *Online, gitlab []string) (*Server, error) {
+func New(tags tagger.Backend, history *git.Client, online *Online, gitlab []string) (*Server, error) {
 	tree, err := source.OpenTree(tags.Root())
 	if err != nil {
 		return nil, err
@@ -82,9 +82,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tree", api(s.list))
 	mux.HandleFunc("GET /api/file", api(s.file))
 	mux.HandleFunc("GET /api/lines", api(s.lines))
-	mux.HandleFunc("GET /api/def", api(s.find(gtags.Definition)))
-	mux.HandleFunc("GET /api/ref", api(s.find(gtags.Reference)))
-	mux.HandleFunc("GET /api/sym", api(s.find(gtags.Symbol)))
+	mux.HandleFunc("GET /api/def", api(s.find(tagger.Definition)))
+	mux.HandleFunc("GET /api/ref", api(s.find(tagger.Reference)))
+	mux.HandleFunc("GET /api/sym", api(s.find(tagger.Symbol)))
 	mux.HandleFunc("GET /api/complete", api(s.complete))
 	mux.HandleFunc("GET /api/files", api(s.files))
 	mux.HandleFunc("GET /api/blame", api(s.blame))
@@ -169,7 +169,7 @@ func statusOf(err error) int {
 		return http.StatusNotFound
 	case errors.Is(err, fs.ErrPermission):
 		return http.StatusForbidden
-	case errors.Is(err, errBadRequest), errors.Is(err, gtags.ErrBadName), errors.Is(err, gtags.ErrBadCursor),
+	case errors.Is(err, errBadRequest), errors.Is(err, tagger.ErrBadName), errors.Is(err, tagger.ErrBadCursor),
 		errors.Is(err, git.ErrBadRange), errors.Is(err, git.ErrBadCommit), errors.Is(err, forge.ErrBadCommit),
 		errors.Is(err, source.ErrBadPath), errors.Is(err, source.ErrNotFile):
 		return http.StatusBadRequest
@@ -178,7 +178,11 @@ func statusOf(err error) int {
 }
 
 func (s *Server) info(*http.Request) (any, error) {
-	return map[string]string{"root": s.tags.Root(), "name": filepath.Base(s.tags.Root())}, nil
+	return struct {
+		Root string `json:"root"`
+		Name string `json:"name"`
+		tagger.Traits
+	}{s.tags.Root(), filepath.Base(s.tags.Root()), s.tags.Traits()}, nil
 }
 
 func (s *Server) list(r *http.Request) (any, error) {
@@ -200,11 +204,8 @@ type fileView struct {
 	Tagged bool   `json:"tagged,omitempty"`
 	// Stale means that the file changed after the tags were made.
 	Stale bool `json:"stale,omitempty"`
-	// NoNames means that the file is in the tags, but global finds no names
-	// in it.
+	// NoNames means that the file is in the tags, but has no names there.
 	NoNames bool `json:"noNames,omitempty"`
-	// Label is the configuration label of GNU Global in use, if any.
-	Label string `json:"label,omitempty"`
 }
 
 type fileKey struct {
@@ -225,7 +226,7 @@ func (s *Server) file(r *http.Request) (any, error) {
 	version := s.tags.Version()
 	// Compare whole seconds, as "global -u" does. Otherwise the warning could
 	// stay after an update.
-	view := &fileView{Path: name, Label: s.tags.Label(), Stale: st.ModTime().Unix() > version.Unix()}
+	view := &fileView{Path: name, Stale: st.ModTime().Unix() > version.Unix()}
 	if view.Binary, err = source.IsBinary(f); err != nil || view.Binary {
 		return view, err
 	}
@@ -298,9 +299,9 @@ func (s *Server) lines(r *http.Request) (any, error) {
 	return map[string]string{"html": source.RenderPlain(lines, from)}, nil
 }
 
-func (s *Server) find(kind gtags.Kind) func(*http.Request) (any, error) {
+func (s *Server) find(kind tagger.Kind) func(*http.Request) (any, error) {
 	return func(r *http.Request) (any, error) {
-		q := gtags.Query{
+		q := tagger.Query{
 			Kind: kind, Name: r.FormValue("name"), File: r.FormValue("file"),
 			Dir: r.FormValue("dir"), Cursor: r.FormValue("cursor"), Limit: pageSize,
 		}

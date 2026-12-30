@@ -19,6 +19,7 @@ import (
 	"github.com/orimanabu/srcnavi/internal/git"
 	"github.com/orimanabu/srcnavi/internal/gtags"
 	"github.com/orimanabu/srcnavi/internal/lore"
+	"github.com/orimanabu/srcnavi/internal/tagger"
 )
 
 func newServer(t *testing.T) *Server {
@@ -150,7 +151,7 @@ func TestFileAPI(t *testing.T) {
 
 func TestSearchAPI(t *testing.T) {
 	s := newServer(t)
-	var p gtags.Page
+	var p tagger.Page
 	get(t, s, "/api/def", url.Values{"name": {"foo"}, "file": {"calls.c"}}, 200, &p)
 	if fmt.Sprint(p) != "{[{src/foo.c 1 void foo(void)}] }" {
 		t.Errorf("%v", p)
@@ -161,7 +162,7 @@ func TestSearchAPI(t *testing.T) {
 		t.Fatalf("%d results, next %q", len(p.Results), p.Next)
 	}
 	q.Set("cursor", p.Next)
-	var rest gtags.Page
+	var rest tagger.Page
 	get(t, s, "/api/ref", q, 200, &rest)
 	if len(rest.Results) != 50 || rest.Next != "" || rest.Results[0].Line != 3+pageSize {
 		t.Errorf("%d results, next %q", len(rest.Results), rest.Next)

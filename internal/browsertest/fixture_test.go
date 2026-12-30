@@ -21,6 +21,7 @@ import (
 	"github.com/orimanabu/srcnavi/internal/gtags"
 	"github.com/orimanabu/srcnavi/internal/lore"
 	"github.com/orimanabu/srcnavi/internal/server"
+	"github.com/orimanabu/srcnavi/internal/tagger"
 )
 
 var shared struct {
@@ -122,16 +123,20 @@ func (tr *tree) serve(network http.RoundTripper) string {
 // start starts the server with the tags that are there.
 func (tr *tree) start(network http.RoundTripper, label string) string {
 	tr.t.Helper()
-	runner := command.NewRunner(4)
-	tags, err := gtags.Open(context.Background(), runner, "global", tr.dir, label)
+	tags, err := gtags.Open(context.Background(), command.NewRunner(4), "global", tr.dir, label)
 	must(tr.t, err)
+	return tr.startWith(tags, network)
+}
+
+func (tr *tree) startWith(tags tagger.Backend, network http.RoundTripper) string {
+	tr.t.Helper()
 	var online *server.Online
 	if network != nil {
 		online = &server.Online{Forge: forge.New(func(context.Context, string) string { return "" }), Lore: lore.New()}
 		online.Forge.HTTP = &http.Client{Transport: network}
 		online.Lore.HTTP = &http.Client{Transport: network}
 	}
-	s, err := server.New(tags, git.New(runner, tags.Root()), online, nil)
+	s, err := server.New(tags, git.New(command.NewRunner(4), tags.Root()), online, nil)
 	must(tr.t, err)
 	srv := httptest.NewServer(s.Handler())
 	tr.t.Cleanup(srv.Close)
