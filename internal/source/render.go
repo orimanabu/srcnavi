@@ -2,14 +2,12 @@ package source
 
 import (
 	"html"
-	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/lexers"
 
 	"github.com/orimanabu/srcnavi/internal/gtags"
 )
@@ -29,7 +27,7 @@ var identRE = regexp.MustCompile(`[\p{L}_][\p{L}\p{N}_]*`)
 // become links; their class says what a click does.
 func Render(name string, lines []string, tags *gtags.FileTags) string {
 	r := &renderer{link: tagLinker(tags)}
-	lexer := lexers.Match(path.Base(name))
+	lexer := lexerFor(name)
 	long := slices.ContainsFunc(lines, func(l string) bool { return len(l) > maxHighlightLine })
 	if lexer == nil || long {
 		r.plain(lines, 1)

@@ -115,6 +115,25 @@ func TestSelectLines(t *testing.T) {
 	p.check(marked, "250 251 252")
 }
 
+func TestAssembly(t *testing.T) {
+	t.Parallel()
+	tr := newTree(t, files{
+		"entry.S":       "/* Start here. */\n#include \"def.h\"\n\t.text\nENTRY(start)\n\tmov x0, #1\n",
+		"vmlinux.lds.S": "/* Layout */\nSECTIONS { . = 0x1000; }\n",
+		"def.h":         "\n",
+		"use.c":         "void f(void) { start(); }\n",
+	})
+	p := newPage(t, tr.serve(nil), "/src/vmlinux.lds.S")
+	p.wait(text(".l .kc") + ` === '/* Layout */'`)
+	p.check(text(".l .kn"), "0x1000")
+	p.open("/src/entry.S")
+	p.wait(text(".l .kc") + ` === '/* Start here. */'`)
+	p.check(text(".l .kw"), ".text")
+	p.check(text(".l .kf"), "ENTRY")
+	p.click(symbol(4, "start"), 0)
+	p.wait(results + ` === 'use.c 1'`)
+}
+
 func TestManyResults(t *testing.T) {
 	t.Parallel()
 	calls := strings.Repeat("\tmany();\n", 150)
